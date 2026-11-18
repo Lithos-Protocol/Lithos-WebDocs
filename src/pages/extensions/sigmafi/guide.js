@@ -1,7 +1,6 @@
 import React from 'react';
-import { Redirect } from '@docusaurus/router';
-import useBaseUrl from '@docusaurus/useBaseUrl';
+import Zc from '@site/src/components/SigmaFi/Zc';
 
 export default function SigmaFiGuidePage() {
-  return <Redirect to={useBaseUrl('/docs/extensions/sigmafi-bonds')} />;
+  return <Zc view="guide" />;
 }

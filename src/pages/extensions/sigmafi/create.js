@@ -1,14 +1,6 @@
 import React from 'react';
-import SigmaFiLayout from '@site/src/components/SigmaFi/SigmaFiLayout';
-import Create from '@site/src/components/SigmaFi/Create';
+import Zc from '@site/src/components/SigmaFi/Zc';
 
 export default function SigmaFiCreatePage() {
-  return (
-    <SigmaFiLayout
-      title="Borrow"
-      description="Peer-to-peer collateral-backed loans on Ergo."
-    >
-      <Create />
-    </SigmaFiLayout>
-  );
+  return <Zc view="create" />;
 }

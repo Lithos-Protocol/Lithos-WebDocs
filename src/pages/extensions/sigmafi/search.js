@@ -1,7 +1,6 @@
 import React from 'react';
-import SigmaFiLayout from '@site/src/components/SigmaFi/SigmaFiLayout';
-import BondLookup from '@site/src/components/SigmaFi/BondLookup';
+import Zc from '@site/src/components/SigmaFi/Zc';
 
 export default function SigmaFiSearchPage() {
-  return <SigmaFiLayout title="Search" description="Look up a SigmaFi bond and follow its collateral."><BondLookup /></SigmaFiLayout>;
+  return <Zc view="search" />;
 }

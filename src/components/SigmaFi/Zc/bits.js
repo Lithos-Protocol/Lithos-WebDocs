@@ -13,8 +13,8 @@ export const MATCH_HELP = 'Bids are lend offers: the least APR a lender accepts 
 export const MATURITY_HELP = 'Up to: every order maturing from 1 day up to the chosen maturity, the range a lend offer with that longest maturity can buy. Around: orders near one maturity, within a band of about ±22%.';
 
 export function pricingName(a) {
-  if (a.pricing === 'window') return `Variable maturity · ${a.points.length}-pt curve`;
-  if (a.pricing === 'yield') return a.tp.y0 === a.tp.y1 ? 'APR priced' : a.tp.y1 > a.tp.y0 ? 'APR · rising' : 'APR · falling';
+  if (a.pricing === 'window') return `Variable maturity · ${a.points?.length || 0}-pt curve`;
+  if (a.pricing === 'yield') return !a.tp || a.tp.y0 === a.tp.y1 ? 'APR priced' : a.tp.y1 > a.tp.y0 ? 'APR · rising' : 'APR · falling';
   return a.kind === 'order' ? (a.mode === 'term' ? 'Fixed · term from fill' : 'Fixed') : 'Fixed price';
 }
 

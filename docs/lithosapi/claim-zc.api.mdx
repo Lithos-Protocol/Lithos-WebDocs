@@ -1,0 +1,72 @@
+---
+id: claim-zc
+title: "Claim a settled bond"
+description: "Claim with the bond unit, burning all three units, or with shares. Burning every outstanding share is a final claim and takes the vault. A partial claim waits for the pull (`requires: ['pull']`) and an open auction (`requires: ['auction']`), and pays each asset's share rounded down."
+sidebar_label: "Claim a settled bond"
+hide_title: true
+hide_table_of_contents: true
+api: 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
+sidebar_class_name: "post api-method"
+info_path: docs/lithosapi/lithos-client-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"Claim a settled bond"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"post"}
+  path={"/sigmafi/zc/claims/{tokenId}"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+Claim with the bond unit, burning all three units, or with shares. Burning every outstanding share is a final claim and takes the vault. A partial claim waits for the pull (`requires: ["pull"]`) and an open auction (`requires: ["auction"]`), and pays each asset's share rounded down.
+
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+  children={"Request"}
+>
+</Heading>
+
+<ParamsDetails
+  parameters={[{"in":"path","name":"tokenId","required":true,"description":"A bond asset or share token id.\n","schema":{"type":"string","pattern":"^[0-9a-fA-F]{64}$"}}]}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  title={"Body"}
+  body={{"required":false,"content":{"application/json":{"schema":{"type":"object","properties":{"units":{"type":"string","description":"Shares to burn. Default all held. Ignored for a bond unit."},"limits":{"type":"object","description":"Bounds on the rebuilt transaction, in the action's market unit (nanoERG for ERG, fee included; raw units for SigUSD; nanoERG for actions with no market). Outside them the send answers 409.\n","properties":{"maxPay":{"type":"string"},"minReceive":{"type":"string"}},"title":"ZcLimits"}},"title":"ZcClaimRequest"}}}}}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  id={undefined}
+  label={undefined}
+  responses={{"200":{"description":"The transaction was sent; `outcome` says whether the node accepted it.","content":{"application/json":{"schema":{"type":"object","properties":{"txId":{"type":"string"},"outcome":{"type":"string"},"boxId":{"type":"string","nullable":true,"description":"The transaction's first output."},"assetId":{"type":"string","nullable":true,"description":"The bond asset a fill minted."},"warnings":{"type":"array","items":{"type":"string"}}},"title":"ZcResult"}}}},"400":{"description":"A malformed field, or terms the contracts refuse.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"403":{"description":"Missing or wrong api_key.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"404":{"description":"No such box or token, or not this wallet's.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"409":{"description":"A pending transaction already spends a box this needs, or the rebuilt transaction is outside `limits`. Re-quote and resend.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"422":{"description":"Valid, but not possible now; the message gives the reason the check lists in `refusals`.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"503":{"description":"ZC tracking is off or not seeded, or the node, its index or the wallet did not answer. Nothing was sent.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}}}}
+>
+  
+</StatusCodes>
+
+
+      

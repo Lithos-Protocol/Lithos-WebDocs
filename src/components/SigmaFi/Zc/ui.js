@@ -4,7 +4,7 @@ import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import TokenIcon, { PairIcons } from '../../Wallet/TokenIcon';
 import { PROVISION_ASSET_NAME } from '../../Wallet/assetNames';
-import { TOKENS } from './data';
+import { LIT_ID, SIGUSD_ID as ADAPTER_SIGUSD_ID } from './adapter';
 import { coverage, DAY, SHARES } from './math';
 import { amtU, num, pct, short, days, durBoth, durLong, when, whenBoth, dateAt, nowH, unit } from './format';
 import s from './zc.module.css';
@@ -207,9 +207,9 @@ export const When = ({ h }) => <span className={s.dur} title={whenBoth(h, nowH()
 
 /* ---------- Marks ---------- */
 const ROOT = '/extensions/sigmafi';
-const POOL_IDS = { ERG: 'ERG', LIT: TOKENS.LIT.id, SigUSD: SIGUSD_ID };
+const POOL_IDS = { ERG: 'ERG', LIT: LIT_ID, SigUSD: ADAPTER_SIGUSD_ID };
 export const poolPair = pool => (pool || 'ERG / LIT').split('/').map(x => x.trim()).map(t => ({ tokenId: POOL_IDS[t] || t, ticker: t }));
-const bondTicker = (bond, kind) => `ZCS-Bond-${kind === 'shares' ? 'Shares' : 'Unit'}-${bond.id.slice(0, 6)}`;
+const bondTicker = (bond, kind) => `ZCS-Bond-${kind === 'shares' ? 'Shares' : 'Unit'}-${(bond.id || '').slice(0, 6)}`;
 
 /* Display titles, as the wallet shows them: an LD-NFT is a "LithosDex Provision" and its ZC custody
  * receipt a "Wrapped LithosDex Provision". The raw ticker stays in the second line. Names never
@@ -249,9 +249,10 @@ function Rows({ rows }) {
 export function BondCard({ kind, bond, order, units, oracle = 2.15 }) {
   const h = nowH(), isOrder = kind === 'order';
   const frac = kind === 'shares' && units ? units / SHARES : 1;
-  const cov = bond.rule === 'oracle' ? coverage(bond.collateral, bond.repayment, bond.market, oracle) : null;
-  const coll = [bond.collateral.erg > 0.0011 && `${num(bond.collateral.erg, 3, 0)} ERG`, bond.collateral.usd > 0 && `${num(bond.collateral.usd, 2, 0)} SigUSD`, ...(bond.collateral.tokens || []).map(tokenTitle)].filter(Boolean).join(' + ') || '—';
-  const matures = isOrder ? (order.mode === 'window' ? `${days(order.window.min)}–${days(order.window.max)} after the fill` : order.mode === 'term' ? `${days(order.duration)} after the fill` : `${dateAt(order.maturity)} · #${num(order.maturity, 0, 0)}`) : `${dateAt(bond.maturity)} · #${num(bond.maturity, 0, 0)}`;
+  const cov = bond.rule === 'oracle' ? (bond.cov ?? (oracle > 0 && bond.collateral ? coverage(bond.collateral, bond.repayment, bond.market, oracle) : null)) : null;
+  const c = bond.collateral || { erg: 0, usd: 0, tokens: [] };
+  const coll = [c.erg > 0.0011 && `${num(c.erg, 3, 0)} ERG`, c.usd > 0 && `${num(c.usd, 2, 0)} SigUSD`, ...(c.tokens || []).map(tokenTitle)].filter(Boolean).join(' + ') || '—';
+  const matures = isOrder ? (order?.mode === 'window' && order?.window ? `${days(order.window.min)}–${days(order.window.max)} after the fill` : order?.mode === 'term' ? `${days(order.duration)} after the fill` : `${dateAt(order?.maturity)} · #${num(order?.maturity, 0, 0)}`) : `${dateAt(bond.maturity)} · #${num(bond.maturity, 0, 0)}`;
   return <>
     <CardHead mark={<BondImg kind={kind} size={26} />} title={isOrder ? 'New loan · borrow order' : bondTicker(bond, kind)} sub={isOrder ? `Order box ${short(bond.id)}` : kind === 'shares' ? `ZC bond shares · ${num(frac * 100, 2, 0)} of 100` : 'ZC bond unit · the lender’s claim'}
       tag={<Tag tone={isOrder ? 'ask' : 'bid'}>{isOrder ? 'Open' : bond.maturity > h ? 'Live' : 'Matured'}</Tag>} />
@@ -339,7 +340,8 @@ export function Token({ t, size = 24, plain, state }) {
   if (t.kind === 'bond' || t.kind === 'shares') return <BondMark kind={t.kind === 'shares' ? 'shares' : 'unit'} size={size} bond={plain ? null : t.bond} />;
   if (t.kind === 'provision') { mark = <NftMark t={t} size={size} />; card = <NftCard t={t} />; }
   else if (t.kind === 'receipt') { mark = <WrapMark t={t} size={size} />; card = <WrapCard t={t} state={state} />; }
-  else { mark = <TokenIcon tokenId={t.ticker === 'ERG' ? 'ERG' : t.id} label={t.ticker} size={size} />; card = <TokenCard t={t} />; }
+  // ERG has no token id, and SigUSD written by ticker alone (vault items, collateral rows) gets its known id.
+  else { mark = <TokenIcon tokenId={t.ticker === 'ERG' ? 'ERG' : t.id || (t.ticker === 'SigUSD' ? SIGUSD_ID : undefined)} label={t.ticker} size={size} />; card = <TokenCard t={t.id || t.ticker !== 'SigUSD' ? t : { ...t, id: SIGUSD_ID, name: t.name || 'SigmaUSD', decimals: t.decimals ?? 2 }} />; }
   return plain ? mark : <Tip wide content={card}>{mark}</Tip>;
 }
 

@@ -1,223 +1,773 @@
-/* In-memory demo store. Every action is simulated; nothing is signed or broadcast. */
-import { useEffect, useState } from 'react';
-import { fixtures, hexId } from './data';
-import { runBatcher, fmtAmt, askInfo, setRealize } from './market';
-import { SHARES, lotPrice, vaultAuction, roundDown } from './math';
-import { setUnit as setFmtUnit } from './format';
-import { paidOf, settlementValue } from './pnl';
+/* Live store and data hooks for SigmaFi ZC Standard, backed by the Lithos Client `/sigmafi/zc/*` API.
+ * Polls `GET /sigmafi/zc/info?ifRevision=` every 20s (configurable in Settings); refetches active
+ * views whenever `revision` changes or after any write. */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import * as api from './api';
+import {
+  DEFAULT_DEFAULTS,
+  SIGUSD_ID,
+  LIT_ID,
+  adaptActivity,
+  adaptAsk,
+  adaptBond,
+  adaptCurves,
+  adaptFill,
+  adaptLot,
+  adaptOffer,
+  adaptOrderbook,
+  adaptPortfolio,
+  adaptVault,
+  collectTokenIds,
+  fromRaw,
+  isHex64,
+} from './adapter';
+import { setNow, setUnit as setFmtUnit } from './format';
 
-let state = null;
-let market = 'SigUSD';
-let unit = 'days';
-const listeners = new Set();
-const current = () => state || (state = (() => { const s = fixtures(); runBatcher(s, []); return s; })());
-const clone = v => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
-const snapshot = () => ({ ...current(), market, unit });
-const emit = () => listeners.forEach(fn => fn(snapshot()));
 const UNIT_KEY = 'sigmafi-zc-units';
+const MARKET_KEY = 'sigmafi-zc-market';
+
+const EMPTY_WALLET = { ERG: 0, SigUSD: 0, tokens: [], rawNanoErg: '0' };
+const EMPTY_ORACLE = { price: 0, nanoErgPerUsd: null, age: 0, updatedHeight: 0, refreshPending: false, missing: true };
+
+const state = {
+  connected: false,
+  loading: true,
+  error: null,
+  info: null,
+  deployed: false,
+  defaults: { ...DEFAULT_DEFAULTS },
+  height: 0,
+  revision: 0,
+  cut: false,
+  oracle: { ...EMPTY_ORACLE },
+  market: 'SigUSD',
+  unit: 'days',
+  // Global shared reads
+  lots: [],
+  vaults: [],
+  rawLots: [],
+  rawVaults: [],
+  // Portfolio (keyed)
+  hasKey: false,
+  needsApiKey: false,
+  portfolioAuthError: null,
+  portfolioLoaded: false,
+  rawPortfolio: null,
+  wallet: { ...EMPTY_WALLET },
+  positions: [],
+  openOrders: [],
+  openAsks: [],
+  openOffers: [],
+  openLots: [],
+  mintRequests: [],
+  wrapRequests: [],
+  wraps: [],
+  unrealized: { SigUSD: 0, ERG: 0 },
+  realized: { SigUSD: 0, ERG: 0 },
+  attention: 0,
+  history: 'off',
+  // Activity (keyed)
+  activity: [],
+  activityStatus: 'off',
+  activityNext: null,
+  // Shared token dictionary
+  tokens: {
+    [SIGUSD_ID]: { id: SIGUSD_ID, ticker: 'SigUSD', name: 'SigmaUSD', decimals: 2, verified: true, kind: 'token', displayPrice: { usd: 1 } },
+    [LIT_ID]: { id: LIT_ID, ticker: 'LIT', name: 'Lithos', decimals: 9, verified: true, kind: 'token' },
+  },
+  // UI transient state
+  notice: null,
+  settingsOpen: false,
+  refreshSeq: 0,
+};
+
+let noticeSeq = 0;
+let lastSeenActivityId = null;
+let verifiedLoaded = false;
+const queriedTokens = new Set([SIGUSD_ID]);
+const pendingTokenIds = new Set();
+let tokenFlushTimer = null;
+
+const listeners = new Set();
+let pollTimer = null;
+let pollInFlight = false;
+let initialized = false;
+
+function snapshot() {
+  return { ...state };
+}
+
+function emit() {
+  const snap = snapshot();
+  listeners.forEach(fn => fn(snap));
+}
+
+function rebuildAdapted() {
+  state.lots = state.rawLots.map(l => adaptLot(l, state.tokens)).filter(Boolean);
+  state.vaults = state.rawVaults.map(v => adaptVault(v, state.tokens)).filter(Boolean);
+  if (state.rawPortfolio) {
+    const pf = adaptPortfolio(state.rawPortfolio, state.tokens, state.lots);
+    state.wallet = pf.wallet;
+    state.positions = pf.positions;
+    state.openOrders = pf.openOrders;
+    state.openAsks = pf.openAsks;
+    state.openOffers = pf.openOffers;
+    state.openLots = pf.openLots;
+    state.mintRequests = pf.mintRequests;
+    state.wrapRequests = pf.wrapRequests;
+    state.wraps = pf.wraps;
+    state.unrealized = pf.unrealized;
+    state.realized = pf.realized;
+    state.attention = pf.attention;
+    state.history = pf.history;
+  }
+}
+
+function formatPoolAmt(raw, tok) {
+  if (raw == null) return '0';
+  const dec = tok?.decimals ?? (tok?.tokenId ? 0 : 9);
+  const v = fromRaw(raw, dec) ?? 0;
+  const label = tok?.ticker || tok?.name || (tok?.tokenId ? `${tok.tokenId.slice(0, 6)}…` : 'ERG');
+  return `${v.toLocaleString('en-US', { maximumFractionDigits: dec > 2 ? 2 : dec })} ${label}`;
+}
+
+async function loadVerifiedOnce() {
+  if (verifiedLoaded) return;
+  verifiedLoaded = true;
+  try {
+    const res = await api.getVerifiedTokens();
+    const list = res?.tokens || (Array.isArray(res) ? res : []);
+    let changed = false;
+    for (const t of list) {
+      const id = String(t.tokenId || t.id || '').toLowerCase();
+      if (!isHex64(id)) continue;
+      state.tokens[id] = {
+        ...(state.tokens[id] || {}),
+        id,
+        ticker: t.ticker || t.name || state.tokens[id]?.ticker,
+        name: t.name || t.ticker || state.tokens[id]?.name,
+        decimals: t.decimals ?? state.tokens[id]?.decimals ?? 0,
+        verified: true,
+        kind: state.tokens[id]?.kind || 'token',
+      };
+      changed = true;
+    }
+    if (changed) {
+      rebuildAdapted();
+      emit();
+    }
+  } catch {
+    verifiedLoaded = false;
+  }
+}
+
+async function flushTokens() {
+  tokenFlushTimer = null;
+  const ids = [...pendingTokenIds].filter(id => isHex64(id) && !queriedTokens.has(id));
+  pendingTokenIds.clear();
+  if (!ids.length) return;
+  ids.forEach(id => queriedTokens.add(id));
+
+  let changed = false;
+  // 1. ZC asset proofs (up to 50 per call)
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    try {
+      const res = await api.lookupAssets(chunk);
+      const map = res?.tokens || {};
+      const nested = [];
+      for (const [rawId, info] of Object.entries(map)) {
+        const id = rawId.toLowerCase();
+        state.tokens[id] = {
+          ...(state.tokens[id] || {}),
+          ...info,
+          id,
+          ticker: state.tokens[id]?.ticker || info.name || undefined,
+          decimals: info.decimals ?? state.tokens[id]?.decimals ?? 0,
+          verified: info.verified || state.tokens[id]?.verified || false,
+        };
+        if (info.wrap?.token && isHex64(info.wrap.token)) nested.push(info.wrap.token.toLowerCase());
+        changed = true;
+      }
+      if (nested.length) queueTokens(nested);
+    } catch {
+      /* fail-soft: token hover degrades gracefully */
+    }
+  }
+
+  // 2. Check plain tokens against LithosDex provision NFTs (detects raw LD-NFTs + pool stats)
+  const nftCandidates = ids.filter(id => !state.tokens[id]?.kind || state.tokens[id].kind === 'token');
+  for (let i = 0; i < nftCandidates.length; i += 100) {
+    const chunk = nftCandidates.slice(i, i + 100);
+    try {
+      const res = await api.lookupProvisionNfts(chunk);
+      for (const n of res?.nfts || []) {
+        if (!n?.provisionNft) continue;
+        const id = String(n.tokenId || '').toLowerCase();
+        const tx = n.pool?.tokenX, ty = n.pool?.tokenY;
+        const lx = tx?.ticker || tx?.name || (tx?.tokenId ? tx.tokenId.slice(0, 6) : 'ERG');
+        const ly = ty?.ticker || ty?.name || (ty?.tokenId ? ty.tokenId.slice(0, 6) : 'Token');
+        const p = n.provision || {};
+        state.tokens[id] = {
+          ...(state.tokens[id] || {}),
+          id,
+          kind: 'provision',
+          ticker: 'LD-NFT',
+          name: 'LithosDex Provision',
+          decimals: 0,
+          verified: true,
+          pool: `${lx} / ${ly}`,
+          liquidity: `${formatPoolAmt(n.amountX, tx)} + ${formatPoolAmt(n.amountY, ty)}`,
+          fees: (p.claimableX && p.claimableX !== '0') || (p.claimableY && p.claimableY !== '0')
+            ? `${formatPoolAmt(p.claimableX, tx)} + ${formatPoolAmt(p.claimableY, ty)}`
+            : 'none yet',
+        };
+        changed = true;
+      }
+    } catch {
+      /* fail-soft when DEX index is unavailable */
+    }
+  }
+
+  if (changed) {
+    rebuildAdapted();
+    emit();
+  }
+}
+
+function queueTokens(ids) {
+  let added = false;
+  for (const raw of ids) {
+    const id = String(raw || '').toLowerCase();
+    if (isHex64(id) && !queriedTokens.has(id) && !pendingTokenIds.has(id)) {
+      pendingTokenIds.add(id);
+      added = true;
+    }
+  }
+  if (added && !tokenFlushTimer) {
+    tokenFlushTimer = setTimeout(flushTokens, 60);
+  }
+}
+
+async function fetchSecondary(forcePortfolio = false) {
+  const tasks = [];
+
+  // Auctions (public)
+  tasks.push(
+    api.listAuctions().then(res => {
+      state.rawLots = res?.lots || [];
+      state.rawVaults = res?.vaults || [];
+      queueTokens(collectTokenIds(res));
+    }).catch(() => { /* keep previous auctions on transient error */ }),
+  );
+
+  // Portfolio & Activity (keyed)
+  state.hasKey = api.hasApiKey();
+  if (state.hasKey) {
+    state.needsApiKey = false;
+    tasks.push(
+      api.getPortfolio().then(res => {
+        state.rawPortfolio = res;
+        state.portfolioLoaded = true;
+        state.portfolioAuthError = null;
+        queueTokens(collectTokenIds(res));
+      }).catch(e => {
+        if (e?.status === 403 || e?.status === 401) {
+          state.portfolioAuthError = e.message;
+        }
+      }),
+    );
+    tasks.push(
+      api.listActivity({ limit: 50 }).then(res => {
+        const items = (res?.items || []).map(adaptActivity).filter(Boolean);
+        // Notify on newly arrived confirmed events after initial load
+        if (lastSeenActivityId && items.length && items[0].id !== lastSeenActivityId) {
+          const fresh = [];
+          for (const it of items) {
+            if (it.id === lastSeenActivityId) break;
+            if (it.status === 'confirmed') fresh.push(it);
+          }
+          if (fresh.length) {
+            zc.notify(fresh.slice(0, 2).map(x => x.text).join(' '));
+          }
+        }
+        if (items.length) lastSeenActivityId = items[0].id;
+        state.activity = items;
+        state.activityStatus = res?.status || 'ready';
+        state.activityNext = res?.next ?? null;
+      }).catch(() => { /* activity optional */ }),
+    );
+  } else if (forcePortfolio || state.portfolioLoaded) {
+    state.needsApiKey = true;
+    state.portfolioLoaded = false;
+    state.portfolioAuthError = null;
+    state.rawPortfolio = null;
+    state.wallet = { ...EMPTY_WALLET };
+    state.positions = [];
+    state.openOrders = [];
+    state.openAsks = [];
+    state.openOffers = [];
+    state.openLots = [];
+    state.mintRequests = [];
+    state.wrapRequests = [];
+    state.wraps = [];
+    state.unrealized = { SigUSD: 0, ERG: 0 };
+    state.realized = { SigUSD: 0, ERG: 0 };
+    state.attention = 0;
+    state.activity = [];
+    state.activityStatus = 'off';
+  } else {
+    state.needsApiKey = true;
+  }
+
+  await Promise.all(tasks);
+  rebuildAdapted();
+}
+
+async function poll({ force = false } = {}) {
+  if (typeof window === 'undefined' || pollInFlight) return;
+  pollInFlight = true;
+  try {
+    const ifRevision = !force && state.connected && state.revision ? state.revision : undefined;
+    const res = await api.getInfo({ ifRevision });
+    if (res?.notModified) {
+      // Even when market revision is unchanged, refresh portfolio if user just entered a key
+      if (api.hasApiKey() && !state.portfolioLoaded) {
+        await fetchSecondary(true);
+        emit();
+      }
+      return;
+    }
+    const at = res?.at || {};
+    const prevRev = state.revision;
+    state.connected = true;
+    state.loading = false;
+    state.error = null;
+    state.info = res;
+    state.deployed = !!res?.deployed;
+    state.defaults = { ...DEFAULT_DEFAULTS, ...(res?.defaults || {}) };
+    state.height = at.height ?? 0;
+    state.revision = at.revision ?? 0;
+    state.cut = !!at.cut;
+    if (res?.oracle) {
+      state.oracle = {
+        price: Number(res.oracle.usdPerErg) || 0,
+        nanoErgPerUsd: res.oracle.nanoErgPerUsd,
+        age: res.oracle.age ?? 0,
+        updatedHeight: res.oracle.updatedHeight ?? 0,
+        refreshPending: !!res.oracle.refreshPending,
+        missing: false,
+      };
+    } else {
+      state.oracle = { ...EMPTY_ORACLE };
+    }
+    setNow(state.height);
+    if (force || state.revision !== prevRev || !state.portfolioLoaded) {
+      loadVerifiedOnce();
+      await fetchSecondary(force);
+    }
+    if (force) state.refreshSeq += 1;
+    emit();
+  } catch (e) {
+    state.connected = false;
+    state.loading = false;
+    state.error = e?.message || 'Cannot reach the Lithos client.';
+    emit();
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+function schedulePolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (typeof window === 'undefined' || !listeners.size) return;
+  const secs = api.getAutoRefresh();
+  if (secs > 0) {
+    pollTimer = setInterval(() => poll({ force: false }), secs * 1000);
+  }
+}
+
+function startStore() {
+  if (typeof window === 'undefined') return;
+  if (!initialized) {
+    initialized = true;
+    try {
+      const u = window.localStorage.getItem(UNIT_KEY);
+      if (u === 'blocks' || u === 'days') { state.unit = u; setFmtUnit(u); }
+      const m = window.localStorage.getItem(MARKET_KEY);
+      if (m === 'ERG' || m === 'SigUSD') state.market = m;
+    } catch { /* storage optional */ }
+    state.hasKey = api.hasApiKey();
+    state.needsApiKey = !state.hasKey;
+  }
+  poll({ force: false });
+  schedulePolling();
+}
 
 export function useZc() {
   const [snap, setSnap] = useState(snapshot);
   useEffect(() => {
     listeners.add(setSnap);
-    try { const u = localStorage.getItem(UNIT_KEY); if ((u === 'blocks' || u === 'days') && u !== unit) { unit = u; setFmtUnit(u); } } catch { /* storage is optional */ }
+    if (listeners.size === 1) startStore();
     setSnap(snapshot());
-    return () => listeners.delete(setSnap);
+    return () => {
+      listeners.delete(setSnap);
+      if (!listeners.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    };
   }, []);
   return snap;
 }
 
-let seq = 1000;
-const nextId = () => hexId(50000 + seq++);
-const round = (v, m) => roundDown(v, m === 'ERG' ? 'ERG' : 'SigUSD');
-
-function update(fn, message) {
-  const s = clone(current());
-  s.revision += 1;
-  const notes = [];
-  const result = fn(s, notes);
-  runBatcher(s, notes);
-  s.wallet.ERG = round(s.wallet.ERG, 'ERG'); s.wallet.SigUSD = round(s.wallet.SigUSD, 'SigUSD');
-  const text = [typeof result === 'string' ? result : message, ...notes].filter(Boolean);
-  if (text.length) s.notice = { id: s.revision, text: text.join(' ') };
-  text.forEach(t => s.activity.unshift({ id: `${s.revision}-${t.length}-${s.activity.length}`, h: s.height, text: t }));
-  state = s; emit();
-  return result;
-}
-
-const takeToken = (s, id, amount) => { const t = s.wallet.tokens.find(x => x.id === id); if (t) t.amount -= amount; s.wallet.tokens = s.wallet.tokens.filter(x => x.amount > 0); };
-/* Realized P&L: proceeds against what the holding cost, kept per market and on the lend offer that bought it. */
-export function realize(s, market, viaId, proceeds, paid) {
-  const gain = proceeds - paid;
-  s.realized = s.realized || { SigUSD: 0, ERG: 0 };
-  s.realized[market] = (s.realized[market] || 0) + gain;
-  const o = viaId && s.offers.find(x => x.id === viaId);
-  if (o) o.realized = (o.realized || 0) + gain;
-  return gain;
-}
-setRealize(realize);
-const giveToken = (s, token, amount) => { const t = s.wallet.tokens.find(x => x.id === token.id); if (t) t.amount += amount; else s.wallet.tokens.push({ ...token, amount }); };
-
 export const zc = {
-  setMarket(m) { market = m; emit(); },
-  setUnit(u) { unit = u === 'blocks' ? 'blocks' : 'days'; setFmtUnit(unit); try { localStorage.setItem(UNIT_KEY, unit); } catch { /* storage is optional */ } emit(); },
-  reset() { state = null; current(); state.notice = { id: 0, text: 'Demo reset.' }; emit(); },
-  advance(blocks = 720) {
-    update(s => {
-      s.height += blocks; s.oracle.age = s.oracle.age > 60 ? s.oracle.age : 2;
-      s.wraps.forEach(w => { if (w.state === 'requested') { w.state = 'wrapped'; giveToken(s, w.receipt, 1); } });
-      s.positions.forEach(p => { if (p.status === 'live' && p.bond.maturity <= s.height) p.status = p.side === 'borrow' ? 'overdue' : 'matured'; });
-      return `Advanced ${blocks} blocks.`;
-    });
+  setMarket(m) {
+    if (m !== 'ERG' && m !== 'SigUSD') return;
+    state.market = m;
+    try { window.localStorage.setItem(MARKET_KEY, m); } catch { /* optional */ }
+    emit();
   },
-  setStale(stale) { update(s => { s.oracle.age = stale ? 80 : 2; return stale ? 'Oracle is now 80 blocks old.' : 'Oracle refreshed.'; }); },
-
-  postOrder(order) {
-    return update(s => {
-      const id = nextId();
-      s.wallet.ERG -= order.collateral.erg + order.expiryFee + 0.001;
-      if (order.collateral.usd) s.wallet.SigUSD -= order.collateral.usd;
-      order.collateral.tokens.forEach(t => takeToken(s, t.id, t.amount));
-      s.asks.unshift({ ...order, id, kind: 'order', owner: true, flags: { origin: true, expression: true, disclosed: true }, created: s.height });
-      return `Order posted: ${fmtAmt(order.principal, order.market)}${order.pricing === 'fixed' ? '' : ' minimum'}.`;
-    });
+  setUnit(u) {
+    state.unit = u === 'blocks' ? 'blocks' : 'days';
+    setFmtUnit(state.unit);
+    try { window.localStorage.setItem(UNIT_KEY, state.unit); } catch { /* optional */ }
+    emit();
   },
-  postOffer(offer) {
-    return update(s => {
-      s.wallet[offer.market] -= offer.capital; s.wallet.ERG -= 0.001 + (offer.market === 'SigUSD' ? 0.5 : 0);
-      s.offers.unshift({ ...offer, id: nextId(), owner: true, funded: offer.capital, realized: 0, created: s.height });
-      return `Lend offer posted: ${fmtAmt(offer.capital, offer.market)}.`;
-    });
+  notify(text, tone = 'ok') {
+    noticeSeq += 1;
+    state.notice = { id: noticeSeq, text, tone };
+    emit();
   },
-  postAsk(ask, positionId) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === positionId);
-      // The ask carries the cost basis of what it sells, so a sale or a cancel can account for it.
-      let held = null;
-      if (p) {
-        const part = p.kind === 'shares' ? Math.min(1, ask.units / p.units) : 1, paid = paidOf(p) * part;
-        held = { paid, at: p.at ?? p.bond.start, via: p.via || null };
-        if (part < 1) { p.units -= ask.units; p.paid = paidOf(p) - paid; } else s.positions = s.positions.filter(x => x !== p);
-      }
-      s.asks.unshift({ ...ask, held, id: nextId(), owner: true, flags: { origin: true, expression: true, disclosed: true }, created: s.height });
-      return `Listed for sale.`;
-    });
+  clearNotice() {
+    state.notice = null;
+    emit();
   },
-  postLot(lot) {
-    return update(s => {
-      lot.items.forEach(t => takeToken(s, t.id, t.amount));
-      if (lot.erg) s.wallet.ERG -= lot.erg;
-      s.wallet.ERG -= 0.001 + lot.refundFee;
-      s.lots.unshift({ ...lot, id: nextId(), owner: true });
-      return 'Sale auction posted.';
-    });
+  openSettings() {
+    state.settingsOpen = true;
+    emit();
   },
-  split(positionId, vault) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === positionId);
-      if (!p) return null;
-      p.kind = 'shares'; p.units = SHARES; p.bond = { ...p.bond, vault: vault.type, auction: vault };
-      s.wallet.ERG -= 0.011;
-      return `Split into 100 ${vault.type} shares.`;
-    });
+  closeSettings() {
+    state.settingsOpen = false;
+    emit();
   },
-  fundAsk(id, units, pick) {
-    return update(s => {
-      const a = s.asks.find(x => x.id === id);
-      if (!a) return 'That listing is gone.';
-      const info = askInfo(a, s, a.pricing === 'window' ? pick : undefined);
-      const share = a.kind === 'shares' ? units / a.units : 1;
-      const cost = info.q.cost * share, face = info.q.face * share;
-      s.wallet[a.market] -= cost;
-      if (a.kind === 'order') s.wallet.ERG -= 0.05; // liquidation fee reserve
-      const bond = a.kind === 'order' ? { id: a.id, market: a.market, principal: cost, repayment: a.repayment, start: s.height, maturity: a.mode === 'fixed' ? a.maturity : s.height + (a.mode === 'term' ? a.duration : info.q.d), collateral: a.collateral, rule: a.rule, ratio: a.ratio, oracleAge: a.oracleAge, reserve: 0.05, vault: null } : a.bond;
-      s.positions.unshift({ id: `${bond.id}-w${s.revision}`, side: 'lend', kind: a.kind === 'shares' ? 'shares' : 'unit', units: a.kind === 'shares' ? units : 1, status: 'live', bond, paid: cost, at: s.height });
-      if (a.kind === 'shares' && units < a.units) a.units -= units; else s.asks = s.asks.filter(x => x !== a);
-      s.fills.unshift({ id: `fill-${s.revision}`, market: a.market, h: s.height, d: info.q.d, yield: info.q.yield, cost, face, kind: a.kind === 'order' ? 'new' : a.kind === 'shares' ? 'shares' : 'resale', via: 'wallet' });
-      return `Bought for ${fmtAmt(cost, a.market)}.`;
-    });
+  async refresh() {
+    schedulePolling();
+    await poll({ force: true });
   },
-  buyLot(id) {
-    return update(s => {
-      const lot = s.lots.find(x => x.id === id), price = lotPrice(lot, s.height);
-      s.wallet[lot.market] -= price; lot.items.forEach(t => giveToken(s, t, t.amount)); if (lot.erg) s.wallet.ERG += lot.erg;
-      s.lots = s.lots.filter(x => x !== lot);
-      return `Lot bought for ${fmtAmt(price, lot.market)}.`;
-    });
-  },
-  buyVault(id) {
-    return update(s => {
-      const v = s.vaults.find(x => x.id === id), a = vaultAuction(v, s.height);
-      s.wallet[v.market] -= a.pay; v.items.forEach(t => (t.ticker === 'ERG' ? (s.wallet.ERG += t.amount) : t.ticker === 'SigUSD' ? (s.wallet.SigUSD += t.amount) : giveToken(s, t, t.amount)));
-      s.vaults = s.vaults.filter(x => x !== v);
-      s.positions.forEach(p => { if (p.vaultId === id) { p.status = 'claimable'; p.settlement = { [v.market]: (a.target ?? (v.currency + a.pay)) * p.units / SHARES }; } });
-      return `Collateral bought for ${fmtAmt(a.pay, v.market)}.`;
-    });
-  },
-  cancel(id) {
-    return update(s => {
-      const a = s.asks.find(x => x.id === id), o = s.offers.find(x => x.id === id), l = s.lots.find(x => x.id === id);
-      if (a) { s.asks = s.asks.filter(x => x !== a); if (a.kind === 'order') { s.wallet.ERG += a.collateral.erg + a.expiryFee; s.wallet.SigUSD += a.collateral.usd || 0; a.collateral.tokens.forEach(t => giveToken(s, t, t.amount)); } else s.positions.unshift({ id: `${a.bond.id}-c${s.revision}`, side: 'lend', kind: a.kind, units: a.units, status: 'live', bond: a.bond, paid: a.held?.paid, at: a.held?.at, via: a.held?.via || undefined }); }
-      if (o) { s.offers = s.offers.filter(x => x !== o); s.wallet[o.market] += o.capital; }
-      if (l) { s.lots = s.lots.filter(x => x !== l); l.items.forEach(t => giveToken(s, t, t.amount)); s.wallet.ERG += l.erg || 0; }
-      return 'Cancelled. Funds returned.';
-    });
-  },
-  repay(id, fromCollateral) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === id), b = p.bond;
-      const own = b.market === 'ERG' ? b.collateral.erg - 0.001 : b.collateral.usd || 0;
-      const used = fromCollateral ? Math.min(own, b.repayment) : 0;
-      s.wallet[b.market] -= b.repayment - used;
-      s.wallet.ERG += b.collateral.erg - (b.market === 'ERG' ? used : 0); s.wallet.SigUSD += (b.collateral.usd || 0) - (b.market === 'SigUSD' ? used : 0);
-      b.collateral.tokens.forEach(t => giveToken(s, t, t.amount));
-      s.positions = s.positions.filter(x => x !== p);
-      return `Repaid ${fmtAmt(b.repayment, b.market)}. Collateral returned.`;
-    });
-  },
-  addCollateral(id, erg) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === id);
-      p.bond.collateral = { ...p.bond.collateral, erg: p.bond.collateral.erg + erg }; p.bond.created = s.height; s.wallet.ERG -= erg;
-      return `Added ${fmtAmt(erg, 'ERG')} of collateral.`;
-    });
-  },
-  liquidate(id) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === id), c = p.bond.collateral;
-      p.status = 'claimable'; p.settlement = { ERG: c.erg, ...(c.usd ? { SigUSD: c.usd } : {}) };
-      s.wallet.ERG += 0.05;
-      return 'Liquidated. The collateral is in the vault for you to claim.';
-    });
-  },
-  claim(id) {
-    return update(s => {
-      const p = s.positions.find(x => x.id === id);
-      Object.entries(p.settlement || {}).forEach(([m, v]) => { s.wallet[m] += v; });
-      s.positions = s.positions.filter(x => x !== p);
-      const gain = realize(s, p.bond.market, p.via, settlementValue(p.settlement, p.bond.market, s.oracle.price), paidOf(p));
-      return `Claimed. ${gain >= 0 ? 'Gain' : 'Loss'} of ${fmtAmt(Math.abs(gain), p.bond.market)} against what it cost.`;
-    });
-  },
-  wrap(tokenId) {
-    return update(s => {
-      const t = s.wallet.tokens.find(x => x.id === tokenId);
-      takeToken(s, tokenId, 1); s.wallet.ERG -= 0.005 + 0.03 + 0.001;
-      const rid = nextId();
-      s.wraps.unshift({ id: rid, receipt: { id: rid, ticker: `ZCS-Wrap-${t.id.slice(0, 6)}`, name: `Wrapped ${t.name}`, decimals: 0, kind: 'receipt', wraps: { ...t, amount: undefined } }, token: t, state: 'requested', reserve: 0.03, mintFee: 0.005, created: s.height });
-      return 'Wrap requested. A batcher mints the receipt next block.';
-    });
-  },
-  mintWraps() {
-    return update(s => { s.wraps.forEach(w => { if (w.state === 'requested') { w.state = 'wrapped'; giveToken(s, w.receipt, 1); } }); return 'Receipts minted.'; });
-  },
-  unwrap(id) {
-    return update(s => {
-      const w = s.wraps.find(x => x.id === id);
-      if (w.state === 'requested') { giveToken(s, w.token, 1); s.wallet.ERG += w.reserve + w.mintFee; s.wraps = s.wraps.filter(x => x !== w); return 'Wrap request cancelled.'; }
-      takeToken(s, w.receipt.id, 1); giveToken(s, w.token, 1); s.wallet.ERG += w.reserve;
-      s.wraps = s.wraps.filter(x => x !== w);
-      return 'Unwrapped. The NFT is back in your wallet.';
-    });
+  ensureTokens(ids) {
+    queueTokens(ids);
   },
 };
+
+/* ============================================================
+   Per-screen live API hooks
+   ============================================================ */
+
+/** `GET /sigmafi/zc/markets/{market}/curves` */
+export function useCurves(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false } = {}) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const covBps = Math.round(coverage * 100);
+  useEffect(() => {
+    if (!st.connected) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.getCurves(market, { coverage: covBps, kind, matchable, grid, signal: ac.signal })
+      .then(res => { if (alive) { setData(adaptCurves(res, market)); setError(null); } })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load curves.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid]);
+  return { curves: data, loading, error };
+}
+
+/** `GET /sigmafi/zc/markets/{market}/orderbook` */
+export function useOrderbook(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false } = {}, { to, around, band } = {}) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const covBps = Math.round(coverage * 100);
+  useEffect(() => {
+    if (!st.connected) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    const params = { coverage: covBps, kind, matchable, grid, signal: ac.signal };
+    if (to != null) params.to = Math.max(720, Math.round(to));
+    else if (around != null) {
+      params.around = Math.max(1, Math.round(around));
+      if (band != null) params.band = Math.max(1, Math.round(band));
+    }
+    api.getOrderbook(market, params)
+      .then(res => { if (alive) { setData(adaptOrderbook(res, market, band ?? null, to != null)); setError(null); } })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load order book.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid, to, around, band]);
+  return { book: data, loading, error };
+}
+
+/** `GET /sigmafi/zc/markets/{market}/asks` */
+export function useAsks(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false } = {}, { from, to, sort = 'apr', limit = 100, enabled = true } = {}) {
+  const [rawItems, setRawItems] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [next, setNext] = useState(null);
+  const [pendingLeftOut, setPendingLeftOut] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const covBps = Math.round(coverage * 100);
+  useEffect(() => {
+    if (!st.connected || !enabled) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.listAsks(market, { coverage: covBps, kind, matchable, grid, from, to, sort, limit, signal: ac.signal })
+      .then(res => {
+        if (!alive) return;
+        const list = res?.items || [];
+        queueTokens(collectTokenIds(list));
+        setRawItems(list);
+        setTotal(res?.total ?? list.length);
+        setNext(res?.next ?? null);
+        setPendingLeftOut(res?.pendingLeftOut ?? 0);
+        setError(null);
+      })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load asks.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid, from, to, sort, limit, enabled]);
+
+  const loadMore = useCallback(async () => {
+    if (!next || !st.connected) return;
+    setLoading(true);
+    try {
+      const res = await api.listAsks(market, { coverage: covBps, kind, matchable, grid, from, to, sort, limit, cursor: next });
+      const list = res?.items || [];
+      queueTokens(collectTokenIds(list));
+      setRawItems(prev => [...prev, ...list]);
+      setNext(res?.next ?? null);
+    } catch (e) {
+      setError(e?.message || 'Could not load more asks.');
+    } finally {
+      setLoading(false);
+    }
+  }, [next, st.connected, market, covBps, kind, matchable, grid, from, to, sort, limit]);
+
+  const items = rawItems.map(a => adaptAsk(a, st.tokens)).filter(Boolean);
+  return { items, total, next, pendingLeftOut, loading, error, loadMore };
+}
+
+/** `GET /sigmafi/zc/markets/{market}/offers` */
+export function useOffers(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false } = {}, { from, to, sort = 'apr', limit = 100, enabled = true } = {}) {
+  const [rawItems, setRawItems] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [next, setNext] = useState(null);
+  const [pendingLeftOut, setPendingLeftOut] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const covBps = Math.round(coverage * 100);
+  useEffect(() => {
+    if (!st.connected || !enabled) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.listOffers(market, { coverage: covBps, kind, matchable, grid, from, to, sort, limit, signal: ac.signal })
+      .then(res => {
+        if (!alive) return;
+        const list = res?.items || [];
+        setRawItems(list);
+        setTotal(res?.total ?? list.length);
+        setNext(res?.next ?? null);
+        setPendingLeftOut(res?.pendingLeftOut ?? 0);
+        setError(null);
+      })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load offers.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid, from, to, sort, limit, enabled]);
+
+  const loadMore = useCallback(async () => {
+    if (!next || !st.connected) return;
+    setLoading(true);
+    try {
+      const res = await api.listOffers(market, { coverage: covBps, kind, matchable, grid, from, to, sort, limit, cursor: next });
+      const list = res?.items || [];
+      setRawItems(prev => [...prev, ...list]);
+      setNext(res?.next ?? null);
+    } catch (e) {
+      setError(e?.message || 'Could not load more offers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [next, st.connected, market, covBps, kind, matchable, grid, from, to, sort, limit]);
+
+  const items = rawItems.map(adaptOffer).filter(Boolean);
+  return { items, total, next, pendingLeftOut, loading, error, loadMore };
+}
+
+/** `GET /sigmafi/zc/markets/{market}/fills` */
+export function useFills(st, market, { windowBlocks = 7200, kind = 'all', via, limit = 200 } = {}) {
+  const [fills, setFills] = useState([]);
+  const [status, setStatus] = useState('loading');
+  const [indexedTo, setIndexedTo] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const fromHeight = st.height > 0 ? Math.max(0, st.height - windowBlocks) : 0;
+  // API `kind` takes new | resale | shares (or omitted for all); `resale` on UI includes both resale and shares so we filter client-side when needed.
+  const apiKind = kind === 'new' || kind === 'shares' ? kind : undefined;
+  useEffect(() => {
+    if (!st.connected) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.listFills(market, { fromHeight, kind: apiKind, via, limit, signal: ac.signal })
+      .then(res => {
+        if (!alive) return;
+        let list = (res?.items || []).map(adaptFill).filter(Boolean);
+        if (kind === 'resale') list = list.filter(x => x.kind !== 'new');
+        setFills(list);
+        setStatus(res?.status || 'ready');
+        setIndexedTo(res?.indexedTo ?? null);
+        setError(null);
+      })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load fills.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, market, fromHeight, apiKind, kind, via, limit]);
+  return { fills, status, indexedTo, loading, error };
+}
+
+/** `GET /sigmafi/zc/matches/{id}` */
+export function useMatches(st, id) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const lastId = useRef(null);
+  useEffect(() => {
+    if (!st.connected || !isHex64(id)) { lastId.current = null; setData(null); return undefined; }
+    // Keep the previous match list while a 1-block oracle refresh tx is in the mempool,
+    // instead of flashing empty (it will re-fetch as soon as the refresh confirms).
+    if (st.oracle?.refreshPending && lastId.current === id) return undefined;
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.getMatches(id, { signal: ac.signal })
+      .then(res => { if (alive) { lastId.current = id; setData(res); setError(null); } })
+      .catch(e => { if (alive && e?.name !== 'AbortError') { setData(null); setError(e?.status === 404 ? null : e?.message); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, st.oracle?.refreshPending, id]);
+  return { matches: data, loading, error };
+}
+
+/** Debounced `POST /sigmafi/zc/simulate` (rate-limited on the client: 5 burst, 1/sec). */
+export function useSimulate(st, draft, delayMs = 380) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const key = draft ? JSON.stringify(draft) : '';
+  const seqRef = useRef(0);
+  const lastKey = useRef('');
+  useEffect(() => {
+    if (!st.connected || !key) { lastKey.current = ''; setData(null); setError(null); setLoading(false); return undefined; }
+    // Keep the previous simulation for the same draft during a transient oracle mempool refresh.
+    if (st.oracle?.refreshPending && lastKey.current === key) return undefined;
+    const mySeq = ++seqRef.current;
+    const ac = new AbortController();
+    setLoading(true);
+    const t = setTimeout(() => {
+      api.simulate(JSON.parse(key), { signal: ac.signal })
+        .then(res => {
+          if (seqRef.current === mySeq) { lastKey.current = key; setData(res); setError(null); }
+        })
+        .catch(e => {
+          if (seqRef.current !== mySeq || e?.name === 'AbortError') return;
+          // 429 rate-limit: keep last simulation result without alarming error
+          if (e?.status !== 429) setError(e?.message || 'Simulation failed.');
+        })
+        .finally(() => {
+          if (seqRef.current === mySeq) setLoading(false);
+        });
+    }, delayMs);
+    return () => { clearTimeout(t); ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, st.oracle?.refreshPending, key, delayMs]);
+  return { sim: data, loading, error };
+}
+
+/** `GET /sigmafi/zc/lookup/{id}` */
+export function useLookup(st, id) {
+  const [raw, setRaw] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [notFound, setNotFound] = useState(false);
+  useEffect(() => {
+    if (!st.connected || !isHex64(id)) {
+      setRaw(null); setNotFound(false); setError(null); setLoading(false);
+      return undefined;
+    }
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    setNotFound(false);
+    api.lookup(id, { signal: ac.signal })
+      .then(res => {
+        if (!alive) return;
+        queueTokens(collectTokenIds(res));
+        setRaw(res);
+        setError(null);
+        setNotFound(false);
+      })
+      .catch(e => {
+        if (!alive || e?.name === 'AbortError') return;
+        setRaw(null);
+        if (e?.status === 404) { setNotFound(true); setError(null); }
+        else setError(e?.message || 'Lookup failed.');
+      })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, id]);
+
+  // Adapt according to returned type (handling continuations stored in `record.current`)
+  let adapted = null;
+  if (raw) {
+    const rec = raw.record?.current || raw.record;
+    const t = raw.type;
+    if (t === 'order' || t === 'ask') {
+      adapted = rec?.market ? { type: t, ask: adaptAsk(rec, st.tokens), spent: !raw.current && !!raw.spentBy } : { type: t, spent: true, raw: rec };
+    } else if (t === 'offer') {
+      adapted = rec?.market ? { type: 'offer', offer: adaptOffer(rec), spent: !raw.current && !!raw.spentBy } : { type: 'offer', spent: true, raw: rec };
+    } else if (t === 'bond') {
+      adapted = { type: 'bond', bond: adaptBond(rec, st.tokens) };
+    } else if (t === 'shares') {
+      adapted = { type: 'shares', shares: rec };
+    } else {
+      adapted = { type: t, record: rec };
+    }
+    adapted.current = raw.current;
+    adapted.spentBy = raw.spentBy;
+    adapted.successorId = raw.successorId;
+    adapted.note = raw.note;
+  }
+  return { lookup: adapted, raw, loading, error, notFound };
+}
+
+/** `GET /sigmafi/zc/search?q=` (requires >= 6 hex chars) */
+export function useSearch(st, q) {
+  const [hits, setHits] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const trimmed = (q || '').trim().toLowerCase();
+  const valid = trimmed.length >= 6 && /^[0-9a-f]+$/.test(trimmed);
+  useEffect(() => {
+    if (!st.connected || !valid) { setHits([]); setError(null); setLoading(false); return undefined; }
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    api.search(trimmed, { signal: ac.signal })
+      .then(res => { if (alive) { setHits(res?.hits || []); setError(null); } })
+      .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Search failed.'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; ac.abort(); };
+  }, [st.connected, st.revision, st.refreshSeq, trimmed, valid]);
+  return { hits, valid, loading, error };
+}

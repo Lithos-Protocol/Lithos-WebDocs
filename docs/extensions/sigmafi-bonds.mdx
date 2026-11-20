@@ -3,173 +3,152 @@ sidebar_position: 2
 sidebar_label: SigmaFi bonds
 tags:
   - extensions
-description: How a SigmaFi zero-coupon bond is offered, filled, repaid, liquidated and claimed, and how to borrow or lend from the web panel.
+description: How SigmaFi ZC Standard bonds, yield-curve lend offers, secondary asks, share vaults, lot auctions and wraps work in the web panel, and how your client batches and arbitrages them.
 ---
 
-# SigmaFi bonds
+# SigmaFi bonds (ZC Standard)
 
 <span className="badge badge--info">Advanced</span>
 
 *Assumes you know Ergo's UTXO model and what a token is. Start with [Mining on Lithos](../tutorial-basics/mining-on-lithos.mdx) if not.*
 
-SigmaFi bonds are peer-to-peer loans on Ergo, backed by collateral. A borrower locks collateral, a lender
-lends ERG or a token against it, and the borrower repays a fixed amount by a fixed block. If they do not,
-the collateral goes to the lender. This page explains how a bond runs, how to borrow and lend from the
-web panel, and what your client does with bonds on its own.
+SigmaFi bonds are peer-to-peer zero-coupon loans on Ergo, backed by collateral. From 1.0.9, the Lithos
+client and web panel ship full support for the **SigmaFi ZC Standard** (`zcs1`) across two markets
+(**ERG** and **SigUSD**): fixed-term and yield-priced borrow orders, standing lend offers with yield
+curves, secondary bond and share asks, fractional and Selective/Dutch auction share vaults, collateral
+lot auctions, and token/NFT wraps.
 
-It does not cover the API endpoints behind the panel, which are in the [API reference](/api) under
-**SigmaFi Bonds**, or the settings for liquidating bonds, which are in
-[Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations).
+The settings that control ZC tracking, automatic batching and ZC collateral arbitrage are in
+[Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations). The [API reference](/api)
+has two SigmaFi sections:
 
-## What a bond is
+| Section | Paths | Covers |
+|---|---|---|
+| **SigmaFi ZC Standard** | `/sigmafi/zc/` | Live book reads, rate curves, matching, simulations, fill history, wallet history, and all 18 ZC write actions (with `/check` previews) |
+| **SigmaFi First Generation** | `/sigmafi/old/` | Legacy first-generation bond reads and wallet actions |
 
-Every SigmaFi bond today is a zero-coupon bond. It pays no interest along the way: the borrower repays
-one amount, larger than the loan, at the end. A bond has these terms:
+:::note First-generation routes moved in 1.0.9
+First-generation endpoints are served only under `/sigmafi/old/` with no aliases; calling unprefixed
+`/sigmafi/orders` or `/sigmafi/bonds` returns `404`. Legacy first-generation bond batching has also been
+removed — `batching.sigmafi` now exclusively runs the SigmaFi ZC Standard batcher.
+:::
+
+## How a ZC Standard bond works
+
+Every SigmaFi ZC bond is a zero-coupon loan in either **ERG** or **SigUSD**. It pays no periodic coupons:
+the borrower repays one fixed repayment amount by maturity, and the lender's return is the discount
+between the principal funded and the repayment.
 
 | Term | Meaning |
 |---|---|
-| Loan | ERG, or an amount of one token |
-| Repayment | What the borrower pays back, in the same asset as the loan |
-| Maturity | The block by which the borrower must repay. Repayment closes at this block |
-| Collateral | ERG and any tokens the bond holds until it is repaid or liquidated |
-| Batching reserve | ERG the lender adds above the collateral on fill; refunded to the bond holder on repayment or available to a liquidator |
-| Liquidation | The rule for when the bond can be liquidated. Today, anyone from maturity on |
+| Market | **ERG** or **SigUSD** (each contract is pinned per market by exact ErgoTree) |
+| Principal & Repayment | Loan funded now and fixed amount repaid by maturity |
+| Maturity mode | **Fixed** block height, **Term** (blocks counted from fill), or **Window** (lender chooses a maturity within the borrower's min/max range) |
+| Pricing | **Fixed** principal, or **Yield-priced** (`PricedOrder` / `PricedAsk`) whose principal moves along a yield curve over time |
+| Collateral | ERG and any tokens locked in the bond until repayment or liquidation |
+| Liquidation rule | **Maturity** (liquidatable from maturity on) or **Oracle** (also liquidatable early when ERG/SigUSD cover falls below the bond's collateral ratio, checked against the confirmed ERG/USD v2 oracle) |
+| Fill / Sale guard | Optional contract-enforced entry guard requiring minimum collateral cover and a fresh oracle at fill time |
+| Fee reserve | ERG locked in the bond above the collateral to pay a liquidator (default 0.05 ERG); returned to the bond holder on repayment |
 
-The difference between the repayment and the loan is the lender's return.
+Filling an order mints **three units** of the bond asset (using `INPUTS(0)`'s box id): **two units** stay
+locked inside the bond (and later inside its `BondVault` settlement box), and **one circulating unit** goes
+to the lender (or straight into a share mint request). Whoever holds the circulating unit — or the shares
+minted against it — owns the claim on settlement.
 
-## How a bond is made
+## Web panel flows
 
-Borrowers create an **order**, locking their collateral with the requested loan amount, repayment,
-and maturity. A lender fills the order: the principal goes to the borrower and the collateral moves
-into the bond. The lender chooses and funds a separate batching reserve at this point. The borrower’s
-entire collateral remains protected from this fee. SigmaFi V2 does not support lender-created offers.
+Open **Extensions > SigmaFi** in the navbar. The top bar switches between the **SigUSD** and **ERG**
+markets, toggles **Days / Blocks**, displays the live block height and ERG/USD oracle status, and provides
+quick lookup (`/`) and the **Create** menu:
 
-An order can fix its maturity to a block, or ask for a term counted from the block a lender fills it.
-A term counted from the fill does not shrink while the order waits. It must be at least 30 blocks.
+| View | What it does |
+|---|---|
+| **Market** | Interactive rate curve (bid envelope from standing lend offers vs ask dots/line), order book, fill history chart, and sidebar order ticket with quote, APR path, and oracle price-shock simulator |
+| **Auctions** | Open collateral **Lot Auctions** and **Dutch Auction Vaults** (floor and excess auctions) with live falling prices and direct buy previews |
+| **Portfolio** | Your active borrowing positions (repay, recollateralize), lending positions (bonds, shares, wraps, claimable settlements), open orders/offers/asks/lots/requests (cancel), cost basis, P&L, and wallet activity |
+| **Search** | Look up any bond asset, share token, wrap receipt, offer, or box id, with on-chain origin verification and settlement history |
 
-Before an order is filled, its borrower can cancel it to recover the collateral.
+Every write action in the panel runs through a `/check` preview first — showing exact ERG/token deltas,
+fees, and warnings before anything is signed.
 
-## The bond asset
+### Creating positions (**Create** menu)
 
-Filling an order mints two units of the **bond asset**: one locked in the bond, and one sent to the lender.
-Whoever holds the circulating unit is owed the bond. You can send or sell it like any token. Settlement
-burns the bond’s locked unit; claiming the vault burns the holder’s circulating unit.
-
-A verified bond asset uses the circular SigmaFi mark with a small status-colored **ZC** badge.
-All lifecycle states use the dark mark. Compact collateral tooltips place the **ZC** badge beside the mark for readability.
-Hover or focus it to inspect repayment, maturity, collateral and any vault proceeds. LithosDex Provisions
-use the same detail cards as the Wallet. The **Documentation** link opens this page.
-
-Its EIP-4 name is `SigmaFi-ZC-Bond-<first six token ID characters>`. A name and description are set by whoever minted a token, so they prove nothing.
-The panel uses **SigmaFi Bond** and **LithosDex Provision** as display labels for these assets.
-Anyone can mint a token with the same name. The web panel and **Wallet** check each bond asset against
-the chain and mark it ZC-Bond only when it is the asset its bond was created with. A token named like a
-bond asset that fails the check is marked Not a ZC-Bond.
-
-## How a bond ends
-
-A bond ends in one of two ways, and either way the lender's side goes to a vault for the bond asset's
-holder:
-
-1. **Repaid.** Any block before maturity, the borrower pays the repayment into the vault, and the
-   collateral returns to them. The lender-funded reserve moves into the vault with the repayment,
-   so the bond holder recovers it on claim.
-2. **Liquidated.** From maturity on, anyone can liquidate the bond. The collateral goes to the vault,
-   while the liquidator may keep the separate lender-funded reserve. With the standard maturity
-   liquidation rule, the vault receives at least all the borrower’s collateral and all collateral tokens.
-
-The agreed liquidation expression determines both eligibility and payout contents. The client currently
-creates orders with `MaturityLiquidation`, which enforces the behavior above. The bond contract itself
-pins the vault, settlement tags and locked-unit burn; inspect any different liquidation expression before
-relying on its collateral payout. Principal amounts are carried in the live bond’s registers, so the client
-can read the agreed loan directly while separately checking the bond’s origin against its minting order.
-
-The holder of the bond asset then **claims** what the vault holds for it. One claim takes the bond's own
-settlement output and at most 8 other vault boxes naming the asset, largest first, and burns the bond
-asset. A vault box the claim leaves out can never be claimed after, so the claim's check lists any such
-box before you send.
-
-You do not need to liquidate bonds yourself. Lithos miners liquidate every matured bond that pays a
-batching fee of at least 0.05 ERG, in their own blocks first and by broadcast one block later.
-
-## Borrow or lend from the web panel
-
-Open **Extensions > SigmaFi** in the navbar. It has four views:
-
-| View | What it does | Needs your API key |
+| Action | Contract(s) | What it posts |
 |---|---|---|
-| Market | Loan requests and active bonds, with collateral, repayment, term, total interest and secondary APR | Only to send |
-| Borrow | Creates a loan request; collateral tokens come from the client wallet dropdown | For wallet tokens and publishing |
-| Portfolio | Lending, borrowing and open requests, with cancel, repay, liquidate and claim | Yes |
-| Search | Looks up any bond asset by token ID, including collateral and confirmed settlement evidence | No |
+| **Borrow** | `Order` / `PricedOrder` | Locks collateral with fixed, term, or window maturity, optional yield-curve pricing, optional fill guard, and maturity or oracle liquidation rule |
+| **Lend** | `LendOffer` | Standing liquidity box with a yield curve (up to 20 points), collateral floor, oracle-age limit, and optional automatic delivery into a fractional or Selective/Dutch share mint |
+| **Sell a bond** | `SaleOrder` / `PricedAsk` | Lists a circulating bond unit or share lot on the secondary market at a fixed price or yield curve, supporting partial fills on shares |
+| **Sale auction** | `LotAuction` | Sells a basket of collateral tokens (and ERG on a SigUSD lot) whole at a linear falling price from opening to floor |
+| **Split into shares** | `FractionalMint` / `DutchAuctionMint` | Locks one bond unit to mint 100,000,000 fungible shares backed by a `FractionalVault` or `DutchAuctionVault` |
+| **Wrap an NFT** | `WrapMint` → `WrapVault` | Wraps a single token (such as a LithosDex liquidity position NFT) into a clean 1-unit receipt safe to pledge as bond collateral, with an unwrap path that burns all 3 receipt units |
 
-The Borrow form adds a 0.001 ERG box minimum to your entered ERG collateral. Entering 10 ERG locks
-10.001 ERG, plus a separate creation network fee. There is no borrower fee-reserve input. On fill,
-a lender choosing a 0.05 ERG reserve funds that reserve in addition to the principal; the bond then
-holds 10.051 ERG. On repayment, 10.001 ERG returns to the borrower and the 0.05 ERG reserve goes to
-the bond holder’s vault with the repayment. NFT collateral is fixed at one unit, and NFT assets are
-excluded from the principal selector.
+### Fractional and Dutch share vaults
 
-In **Market**, select **Lend**, enter the **Batching reserve (ERG)**, and review the updated wallet impact.
-The form starts at 0.05 ERG. Any nonnegative amount is allowed, including zero, but clients on shipped
-settings skip automatic liquidation below 0.05 ERG. Changing the reserve requires a fresh preview.
+Splitting a bond unit mints `N` circulating shares (`100,000,000` by default) to the owner and locks
+`N + 1` reserve shares alongside the bond unit in a vault:
 
-The **Search** tab accepts a bond asset’s token ID and looks it up through your client. Wallet bond
-links open this page with that asset already selected. Click a SigmaFi Bond or LithosDex Provision in the collateral list, or its detail card, to
-open its own lookup. Each bond can lead to another bond, so you can follow any collateral chain without
-needing to own those assets. LithosDex provisions open **LithosDex > NFT search** with their token ID.
-Classification comes from the client’s chain checks; a matching name alone never establishes origin.
+- **`FractionalVault`:** Once the underlying bond settles into a `BondVault`, anyone can **pull** the
+  settlement into the vault (burning all 3 bond units). Share holders then **claim** pro-rata ERG and
+  tokens in kind by burning their shares.
+- **`DutchAuctionVault` (Selective recovery):** When a liquidated bond's settlement is pulled into a
+  Dutch vault, any thin collateral item below the vault's in-kind threshold triggers an automatic falling-price
+  auction:
+  - **Floor auction (state 1):** If currency held is below the floor, the buyer tops up the vault to the
+    target currency amount and takes the whole collateral lot.
+  - **Excess auction (state 4):** If currency already clears the floor, only thin items below the threshold
+    are sold while thick items stay for in-kind pro-rata claims.
+  - Once sold (state 2) or repaid (state 0), share holders claim pro-rata proceeds.
 
-Hovering a bond asset shows **Active**, **Matured**, **Repaid**, or **Liquidated**, with matching icon-tray and badge
-colors. The client establishes settlement status from confirmed spend evidence. Its settlement transaction,
-block, payout, and returned collateral remain available after the vault output is claimed. Incomplete evidence
-is shown as **Unknown**, with the reason supplied by the client.
+### Script disclosure (`zcs1`)
 
-The loan term can be entered in days or whole blocks. Switching units preserves the block duration;
-days use an estimate of 720 blocks per day. Block input does not accept decimals.
+ZC contracts commit to party addresses (borrower, offer owner, seller) by their 32-byte Blake2b256 script
+hash. When the client posts a ZC box whose named party script is not already present in an input or output
+of the transaction, it attaches the script in context variable `64` of `INPUTS(0)` so trackers and batchers
+can resolve it in one lookup. Boxes whose named script was never disclosed cannot be refunded or matched by
+batchers and are skipped.
 
-## Collateral Ratio and USD estimates
+## Automatic batching and collateral arbitrage
 
-The Collateral Ratio is the estimated USD value of the collateral divided by the loan principal. This is
-an informational health rating, with **no price-based liquidation threshold**. The agreed maturity and
-liquidation script determine when a bond can be liquidated.
+Your Lithos client tracks every open ZC box in real time from the blocks your node syncs (plus the mempool
+overlay for reads) and runs two automated revenue engines on top of it:
 
-ERG uses the client's confirmed `erg-usd` oracle. SigUSD and USE use an assumed $1 peg. Other prioritized,
-verified tokens use the deepest eligible LithosDex route to one of those assets, with up to three pools.
-Routes are ranked by their weakest quote-side USD reserve. Unsafe and unchecked pools are excluded;
-Spectrum pools are not used. The question-mark helper identifies the oracle and pool route used.
+1. **ZC Standard batching (`batching.sigmafi`):**
+   - **Self-funded — never spends your wallet boxes.** Every transaction balances protocol inputs to
+     protocol outputs plus a reward output (less the 0.001 ERG miner fee on broadcasts).
+   - **Actions executed:**
+     - **Offer matches:** Runs the deterministic `zcs1` matcher across ERG and SigUSD markets, chaining an
+       offer's continuation box across multiple orders or asks in the same block.
+     - **Packed liquidations, expiry refunds and refreshes:** Packs up to 20 independent pieces into one
+       transaction — matured and early-oracle bond liquidations (subject to `minBatchingFeeNanoErg`, default
+       0.05 ERG), expired orders/offers/asks/lots, and paid storage-rent refreshes on aged vaults (subject to
+       `minActionFeeNanoErg`, default 0.002 ERG). Aged bond refreshes are stamped 60 blocks back and packed
+       separately per EIP-39.
+     - **Standalone actions:** Share mints, settlement pulls into share vaults, wrap mints, and aged wrap
+       vault refreshes.
+   - **Block priority & stats:** In your own blocks, transactions run fee-less, supersede competing mempool
+     spends, and send rewards into the rollup holding top-up. Past `broadcastAfterBlocks` (default `1`),
+     uncontested work is also broadcast to the mempool. Statistics attribute all ZC batching revenue under
+     **SigmaFi** (`sigmafi`).
 
-Estimates exclude batching fees, the box minimum, and slippage. Unpriced tokens and NFTs remain visible
-but are not valued. A **≥** percentage or dollar amount is a lower bound covering only priced collateral.
-Missing principal prices show an unavailable rating; stale oracle data is excluded from ERG pricing.
-The market can sort by Collateral Ratio or filter by minimum estimates and unpriced or partial collateral.
-The display is red at 80% or below, orange at 90%, yellow at 100%, and greener at 125%, 150%, 175%,
-and 200% or above. These colors do not change any liquidation rule.
-
-Every action is checked by your client first and shows what you pay, what you receive and any warning
-before anything is signed. A check never signs or sends anything. The send uses your client's wallet and
-pays the quoted network fee (currently 0.001 ERG).
-
-**Choose the reserve before you lend.** It is your money in addition to the principal, and is refunded
-on repayment. Under the standard maturity liquidation rule, it can pay the liquidator while the
-borrower’s collateral goes to the vault. The displayed collateral amount excludes the reserve and
-box minimum. A reserve below 0.05 ERG is left to manual liquidation by clients on shipped settings.
-The client’s single-bond liquidation action also needs enough reserve to pay its network fee and
-minimum reward output; a very small reserve may require a separately constructed transaction.
-
-## What can go wrong
-
-| Situation | What happens | What to do |
-|---|---|---|
-| The borrower misses maturity | The bond can be liquidated. The collateral goes to the vault | Claim it from **Portfolio** once it is liquidated |
-| You repay with two blocks or fewer left | The repayment counts only if it is mined before the maturity block. If it is not, it fails and the bond can be liquidated. The check and the send both warn | Repay earlier than the last few blocks |
-| The collateral is worth less than the loan at maturity | The borrower may let the bond be liquidated | Choose collateral and terms that cover your loan |
-| You chose a reserve under 0.05 ERG | Clients on shipped settings skip automatic liquidation | Use **Portfolio** if the reserve covers a manual liquidation, or construct a transaction separately |
-| You send the bond asset away | Whoever holds it is paid instead of you | Keep the bond asset until you claim |
-| You claim while a liquidation is still pending | Your client refuses the claim | Claim after the liquidation confirms |
+2. **ZC collateral arbitrage (`batching.arb.zcEnabled`):**
+   - **Candidate-only — never broadcast.** Runs inside the arb stage right after the DEX and ZC batchers on
+     your existing arb stake box (so it can even arbitrage a `DutchAuctionVault` auction opened by `ZcBatcher`
+     in the same block).
+   - Evaluates **Lot Auctions**, **Dutch Auction Vaults** (state 1 floor and state 4 excess), and
+     **non-priced Sale Orders** across both ERG and SigUSD markets (acquiring SigUSD via AMM first when needed,
+     buying the ZC box, and atomically liquidating priced collateral tokens through 1-hop or 2-hop ErgoDEX and
+     LithosDex AMM pools in the same block).
+   - **Strict profit & stake safety:** Every bundle re-verifies on the signed outputs that the exact arb stake
+     returns whole with zero tokens and that net ERG profit clears `batching.arb.zcMinProfitNanoErg` (default
+     0.001 ERG).
+   - **Collateral pricing scope in 1.0.9:** Only normal AMM-traded fungible tokens are priced; unpriced tokens
+     (including ZC bond tokens, share tokens, and wrapped NFTs) are valued at **0 ERG** and swept to your
+     wallet (with the 0.001 ERG box minimum deducted up front from profit) only if the remaining priced
+     collateral still confirms net profit.
+   - Statistics attribute ZC collateral arbitrage profits under **Arb** (`arb`).
 
 ## Next steps
 
-- [Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations): how your client liquidates bonds.
-- [Block packages](../configuration/candidate.mdx): the `sigmafi` source that puts liquidations in your blocks.
+- [Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations): configuring `sigmafi.zc`, `batching.sigmafi`, and `batching.arb.zc*`.
+- [Block packages](../configuration/candidate.mdx): the `sigmafi` and `arb` candidate sources.
 - [Difficulty forwards](./difficulty-forwards.mdx): the other extension.

@@ -1,0 +1,22 @@
+---
+id: sigmafi-zc
+title: "SigmaFi ZC Standard"
+description: "SigmaFi ZC Standard"
+custom_edit_url: null
+---
+
+
+
+The SigmaFi ZC Standard: zero-coupon bonds with yield-priced orders and asks, yield-curve lend offers, window orders, Selective and Dutch share vaults, lot auctions and custody wraps. The client tracks every ZC box with the mempool laid over it and answers every read from one snapshot, `at`.
+
+Reads, `simulate` and every `/check` are open and sign nothing; the portfolio, the activity and every send need an `api_key`. **Amounts are decimal strings in the market's unit**; yields and ratios are integer basis points. A 409 means a box the write needs is already being spent, or the quote moved past `limits`: re-quote.
+
+
+
+
+```mdx-code-block
+import ApiCategoryPage from '@site/src/components/ApiCategoryPage';
+
+<ApiCategoryPage />
+```
+      

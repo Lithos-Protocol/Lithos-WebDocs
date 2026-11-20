@@ -188,8 +188,8 @@ The eight sources and what they ship as:
 | `lithosdex` | on | 40 | LithosDex order executions on pools of either kind, their placements and the closing flush |
 | `ergodex` | on | 40 | ErgoDEX swaps, deposits and redemptions on ERG/token and token/token pools, and Machina Finance fills, including ancestors |
 | `forwards` | on | 10 | Difficulty forward recordings and settlements |
-| `sigmafi` | on | 20 | [SigmaFi bond liquidations](./batching.mdx#sigmafi-bond-liquidations), every due bond in one transaction, split into smaller ones only when it does not fit |
-| `arb` | on, asked only while `batching.arb.enabled` is on, which ships on | 100 | [Arbitrage cycles](./batching.mdx#arbitrage-in-your-own-blocks), one transaction per swap, [Machina fills through LithosDex](./batching.mdx#machina-orders-through-lithosdex), one transaction each, and [Machina token/token grids](./batching.mdx#machina-tokentoken-grids), two each |
+| `sigmafi` | on | 20 | [SigmaFi ZC Standard batching](./batching.mdx#sigmafi-bond-liquidations): offer matches, packed liquidations/refunds/refreshes (up to 20 boxes per tx), share/wrap mints and pulls |
+| `arb` | on, asked only while `batching.arb.enabled` is on, which ships on | 100 | [Arbitrage cycles](./batching.mdx#arbitrage-in-your-own-blocks), [Machina fills through LithosDex](./batching.mdx#machina-orders-through-lithosdex), [Machina token/token grids](./batching.mdx#machina-tokentoken-grids), and [SigmaFi ZC collateral arbitrage](./batching.mdx#sigmafi-zc-collateral-arbitrage) |
 | `rent` | on | 8 | Storage rent collection |
 
 `maxBytes` ships at 262144 for all but `arb`, which ships at 327680. `maxCost` ships at 1000000 for all but `rent` and `arb`, which

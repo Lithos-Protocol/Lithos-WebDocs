@@ -1,0 +1,72 @@
+---
+id: get-zc-orderbook
+title: "Order book"
+description: "Asks and bids around a maturity, `around` ± `band` blocks, or up to `to` blocks out, with the spread between the best of each."
+sidebar_label: "Order book"
+hide_title: true
+hide_table_of_contents: true
+api: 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
+sidebar_class_name: "get api-method"
+info_path: docs/lithosapi/lithos-client-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"Order book"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"get"}
+  path={"/sigmafi/zc/markets/{market}/orderbook"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+Asks and bids around a maturity, `around` ± `band` blocks, or up to `to` blocks out, with the spread between the best of each.
+
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+  children={"Request"}
+>
+</Heading>
+
+<ParamsDetails
+  parameters={[{"in":"path","name":"market","required":true,"description":"The market: `ERG` or `SigUSD`.\n","schema":{"type":"string","enum":["ERG","SigUSD"]}},{"in":"query","name":"coverage","required":false,"description":"Asks with cover of at least this many bps; offers with a floor of at most this many. Default 15000.\n","schema":{"type":"integer","format":"int64"}},{"in":"query","name":"kind","required":false,"description":"`all`, `new` (borrow orders), `resale` (bond units and shares) or `shares`. Default `all`.\n","schema":{"type":"string","enum":["all","new","resale","shares"]}},{"in":"query","name":"matchable","required":false,"description":"Leave out paused, expired and flagged boxes. Default true.\n","schema":{"type":"boolean"}},{"in":"query","name":"grid","required":false,"description":"Only maturities on the 21,600-block grid, and window orders that can pick one. Default false.\n","schema":{"type":"boolean"}},{"in":"query","name":"to","required":false,"description":"Most blocks to maturity shown.\n","schema":{"type":"integer","format":"int64"}},{"in":"query","name":"around","required":false,"description":"Blocks to maturity the book centres on.\n","schema":{"type":"integer","format":"int64"}},{"in":"query","name":"band","required":false,"description":"Blocks either side of `around`.\n","schema":{"type":"integer","format":"int64"}},{"in":"query","name":"ifRevision","required":false,"description":"Answer 304 when the snapshot revision still equals this.\n","schema":{"type":"integer","format":"int64"}}]}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  title={"Body"}
+  body={undefined}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  id={undefined}
+  label={undefined}
+  responses={{"200":{"description":"The order book","content":{"application/json":{"schema":{"type":"object","description":"A ZC read. Every read carries `at`.","properties":{"at":{"type":"object","description":"The snapshot a read or quote was taken from.","properties":{"height":{"type":"integer"},"blockId":{"type":"string"},"indexedHeight":{"type":"integer"},"revision":{"type":"integer","format":"int64","description":"Changes whenever anything a read returns changes, the mempool included."},"cut":{"type":"boolean","description":"True when the book is at its size cap and left boxes out."},"mempool":{"type":"boolean","description":"Whether unconfirmed boxes are laid over the confirmed book."}},"title":"ZcAt"}},"additionalProperties":true,"title":"ZcObject"}}}},"304":{"description":"Nothing changed since `ifRevision`."},"400":{"description":"A malformed field, or terms the contracts refuse.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"503":{"description":"ZC tracking is off or not seeded, or the node, its index or the wallet did not answer. Nothing was sent.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}}}}
+>
+  
+</StatusCodes>
+
+
+      

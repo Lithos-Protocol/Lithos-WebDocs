@@ -178,7 +178,7 @@ export function fixtures() {
   const vaults = [
     { id: hexId(701), market: 'SigUSD', bondId: positions[4].bond.id, state: 1, vaultType: 'dutch', repayment: positions[4].bond.repayment, openBps: 10000, floorBps: 9000, length: 720, expiry: 2160, start: h - 280, currency: 0, items: [{ ticker: 'ERG', amount: roundUp(positions[4].bond.repayment * 1.32 / 2.15, 'ERG') }] },
     { id: hexId(702), market: 'SigUSD', bondId: hexId(4702), state: 4, vaultType: 'selective', repayment: 1250, openBps: 2000, floorBps: 9000, length: 720, expiry: 2160, start: h - 150, currency: 1180, items: [{ ...receipt(provision(12), 12), amount: 1 }] },
-    { id: hexId(703), market: 'ERG', bondId: hexId(4703), state: 1, vaultType: 'selective', repayment: 140, openBps: 10500, floorBps: 9200, length: 720, expiry: 2160, start: h - 700, currency: 12, items: [{ ticker: 'SigUSD', amount: 341.5 }, { ...TOKENS.LIT, amount: 5000 }] },
+    { id: hexId(703), market: 'ERG', bondId: hexId(4703), state: 1, vaultType: 'selective', repayment: 140, openBps: 10500, floorBps: 9200, length: 720, expiry: 2160, start: h - 700, currency: 12, items: [{ ...TOKENS.SigUSD, amount: 341.5 }, { ...TOKENS.LIT, amount: 5000 }] },
   ];
 
   return {

@@ -1,5 +1,4 @@
 import { DAY } from './math';
-import { AS_OF, HEIGHT } from './data';
 
 const n = (v, d = 2, min = d) => Number(v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: min });
 export const num = n;
@@ -15,9 +14,14 @@ export const compact = v => (Math.abs(v) >= 1e6 ? `${n(v / 1e6, 2, 0)}M` : Math.
 let UNIT = 'days';
 export const setUnit = u => { UNIT = u === 'blocks' ? 'blocks' : 'days'; };
 export const unit = () => UNIT;
-/* The demo chain height, for hover cards that say how far away a block is. */
-let NOW = HEIGHT;
-export const setNow = h => { NOW = h; };
+/* The live chain height and wall-clock anchor, for hover cards and date estimates. */
+let NOW = 0;
+let ANCHOR_MS = Date.now();
+export const setNow = (h, atMs) => {
+  if (h != null && Number.isFinite(h) && h > 0) {
+    if (h !== NOW) { NOW = h; ANCHOR_MS = atMs ?? Date.now(); }
+  }
+};
 export const nowH = () => NOW;
 
 export const blocksShort = b => {
@@ -48,22 +52,24 @@ export const axisDays = v => {
 export const axisFromNow = v => (v === 0 ? 'now' : axisDays(v));
 
 export const ago = blocks => (UNIT === 'blocks' ? `${blocksShort(blocks)} blk` : blocks < 30 ? `${Math.max(1, blocks * 2)}m` : blocks < 720 ? `${Math.round(blocks / 30)}h` : `${Math.round(blocks / 720)}d`);
-/* Heights map to dates from the fixture's anchor (block HEIGHT at AS_OF), 2 minutes a block.
- * `current` is unused; it stays so existing three-argument calls keep their options. */
-export const dateAt = (height, current = HEIGHT, opts = { month: 'short', day: 'numeric' }) => {
-  const d = new Date(AS_OF + (height - HEIGHT) * 120000);
-  const sameYear = d.getUTCFullYear() === new Date(AS_OF).getUTCFullYear();
+/* Heights map to dates from the live chain height anchor (2 minutes a block). */
+export const dateAt = (height, current = NOW, opts = { month: 'short', day: 'numeric' }) => {
+  if (height == null || !Number.isFinite(height)) return '—';
+  const base = current || NOW;
+  const d = new Date(ANCHOR_MS + (height - base) * 120000);
+  const sameYear = d.getUTCFullYear() === new Date(ANCHOR_MS).getUTCFullYear();
   return d.toLocaleDateString('en-US', { ...opts, ...(sameYear ? {} : { year: 'numeric' }), timeZone: 'UTC' });
 };
 /* A height as a date, or as the block number in blocks mode. */
-export const when = height => (UNIT === 'blocks' ? `#${n(height, 0, 0)}` : dateAt(height));
+export const when = height => (height == null ? '—' : UNIT === 'blocks' ? `#${n(height, 0, 0)}` : dateAt(height));
 export const whenBoth = (height, now) => {
+  if (height == null) return '—';
   const gap = now == null ? '' : height === now ? ' · now' : ` · ${height > now ? 'in ' : ''}${n(Math.abs(height - now), 0, 0)} blocks${height < now ? ' ago' : ''}`;
   return `Block #${n(height, 0, 0)} · ~${dateAt(height)}${gap}`;
 };
 /* The other unit, for the line under a duration box: blocks under days, ~days under blocks. */
 export const durAlt = blocks => (UNIT === 'blocks' ? aboutDays(blocks) : `${n(Math.round(blocks), 0, 0)} block${Math.round(blocks) === 1 ? '' : 's'}`);
 /* A height with both readings, the chosen unit first: "Dec 8 · #1,728,000" or "#1,728,000 · Dec 8". */
-export const whenFull = height => (UNIT === 'blocks' ? `#${n(height, 0, 0)} · ${dateAt(height)}` : `${dateAt(height)} · #${n(height, 0, 0)}`);
-export const short = id => `${id.slice(0, 6)}…${id.slice(-4)}`;
+export const whenFull = height => (height == null ? '—' : UNIT === 'blocks' ? `#${n(height, 0, 0)} · ${dateAt(height)}` : `${dateAt(height)} · #${n(height, 0, 0)}`);
+export const short = id => (!id ? '—' : `${String(id).slice(0, 6)}…${String(id).slice(-4)}`);
 export const blocksFmt = b => n(b, 0, 0);

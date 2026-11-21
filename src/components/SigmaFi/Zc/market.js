@@ -89,3 +89,28 @@ export function bestAskAt(rb, d, askById, h = 0) {
   }
   return best;
 }
+
+/** Combined best-ask envelope [{ d, y }] merging non-window asks and visible window curves. */
+export function combinedAskLine(rb, askById = null, h = 0) {
+  if (!rb) return [];
+  const wins = visibleWindows(rb);
+  if (!wins.length) return rb.askLine || [];
+  const winIds = new Set(wins.map(w => w.id));
+  const plainLine = (rb.askLine || []).filter(p => !winIds.has(p.id));
+  const xs = new Set(plainLine.map(p => p.d));
+  for (const w of wins) {
+    xs.add(w.window.min);
+    xs.add(w.window.max);
+    for (const p of w.points || []) {
+      if (p.d >= w.window.min && p.d <= w.window.max) xs.add(p.d);
+    }
+    for (let i = 1; i < 24; i++) {
+      xs.add(Math.round(w.window.min + ((w.window.max - w.window.min) * i) / 24));
+    }
+    if (w.window.min > 1) xs.add(w.window.min - 1);
+    xs.add(w.window.max + 1);
+  }
+  return [...xs]
+    .sort((a, b) => a - b)
+    .map(d => ({ d, y: bestAskAt(rb, d, askById, h) }));
+}

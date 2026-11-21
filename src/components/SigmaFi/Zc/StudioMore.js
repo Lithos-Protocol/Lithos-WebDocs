@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api';
-import { useLookup, useSimulate } from './store';
+import { useCurves, useLookup, useSimulate } from './store';
 import {
   SIGUSD_ID,
   buildAskBody,
@@ -8,14 +8,15 @@ import {
   buildLotBody,
   fromErg,
 } from './adapter';
-import { DAY, SHARES, YEAR, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, offerYieldAt, roundUp } from './math';
+import { DAY, DEFAULT_COVER, MIN_COVER, SHARES, YEAR, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, offerYieldAt, roundUp, twoPointAt } from './math';
 import Chart, { niceDomain } from './Chart';
 import { paidOf, signed, tone } from './pnl';
 import { ScheduleEditor, TimeEditor } from './editors';
+import { FullYieldCurveView, feeAdjustedBidBps } from './StudioMarketChart';
 import { BondMark, Button, Check, Cover, DurIn, Field, HoloMark, Icon, Label, NumIn, Seg, Tag, Empty, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, when, whenFull, durAlt, axisFromNow } from './format';
 import { Callout, Cancel, Hero, LotItems, TokenDot, Wrap, WriteConfirm } from './modals';
-import { Checks, Section, Ticket, TokenPicker, useMarketCurves } from './Studio';
+import { Checks, FixedChart, Section, Ticket, TokenPicker, useMarketCurves } from './Studio';
 import { ROOT, useNav, useOutside } from './Shell';
 import s from './zc.module.css';
 
@@ -101,10 +102,25 @@ export function SellStudio({ st, params }) {
 function SellForm({ st, pos, list, setPid, match }) {
   const go = useNav();
   const h = st.height, pid = pos.id;
-  const market = pos.bond.market;
-  const mk = useMarketCurves(st, market, 125);
-  const D0 = Math.max(1, pos.bond.maturity - h);
-  const bidAtD = d => (match ? offerYieldAt(match, d) : lineAt(mk.bidLine, d));
+  const b = pos.bond;
+  const market = b.market;
+  const cov = b.rule === 'oracle' ? (b.cov ?? coverage(b.collateral, b.repayment, market, st.oracle.price)) : null;
+  const compareCover = b.rule === 'oracle'
+    ? (cov != null ? Math.max(MIN_COVER, Math.floor(cov)) : Math.max(MIN_COVER, b.ratio || DEFAULT_COVER))
+    : MIN_COVER;
+  const bidCover = b.rule === 'oracle'
+    ? (cov != null && b.ratio != null ? Math.max(MIN_COVER, Math.floor(Math.min(cov, b.ratio))) : compareCover)
+    : MIN_COVER;
+  const mk = useMarketCurves(st, market, compareCover);
+  const { curves: bidCurves } = useCurves(st, market, {
+    coverage: bidCover,
+    kind: 'all',
+    matchable: !st.oracle.refreshPending,
+    grid: false,
+    enabled: b.rule === 'oracle' && bidCover < compareCover,
+  });
+  const eligibleBidLine = b.rule === 'oracle' ? (bidCover < compareCover ? (bidCurves?.bidLine || []) : mk.bidLine) : [];
+  const D0 = Math.max(1, b.maturity - h);
   const [pricing, setPricing] = useState('yield');
   const [share, setShare] = useState(null);
   const [tpState, setTp] = useState(null);
@@ -113,13 +129,15 @@ function SellForm({ st, pos, list, setPid, match }) {
   const [guardOn, setGuardOn] = useState(false);
   const [guard, setGuard] = useState(null);
   const [expiryDays, setExpiryDays] = useState(7);
+  const [metric, setMetric] = useState('yield');
+  const [graphMode, setGraphMode] = useState('order');
   const [confirm, setConfirm] = useState(false);
 
-  const b = pos.bond;
   const units = pos.kind === 'shares' ? Math.round(Math.min(pos.units, ((share ?? (pos.units / SHARES) * 100) / 100) * SHARES)) : 1;
   const face = b.repayment * (pos.kind === 'shares' ? units / SHARES : 1);
   const expiryH = h + Math.max(2, Math.round(expiryDays * DAY));
-  const start = Math.round(bidAtD(D0) ?? 800);
+  const seedBid = match ? offerYieldAt(match, D0) : lineAt(eligibleBidLine, D0);
+  const start = Math.round(seedBid ?? 800);
   const tp = tpState || { h0: h, y0: start, h1: Math.max(h + 1, Math.min(expiryH, b.maturity - 4)), y1: start };
   const dAt = at => b.maturity - at;
   const cost = pricing === 'yield' ? Math.max(floorP || 0, roundUp(priceForYield(face, tp.y0, D0), market)) : pricePct ? roundUp((face * pricePct) / 100, market) : null;
@@ -146,8 +164,20 @@ function SellForm({ st, pos, list, setPid, match }) {
   const simDraft = useMemo(() => (askBody ? { type: 'ask', ...askBody } : null), [askBody]);
   const { sim } = useSimulate(st, simDraft);
   const hitsCount = (sim?.offers?.length || sim?.matches?.length || 0);
+  const simBidLine = useMemo(
+    () => (sim?.bidLine || []).map(p => ({ d: p.blocks, y: p.bps, id: p.offerId })).sort((a, c) => a.d - c.d),
+    [sim?.bidLine],
+  );
+  const fundBidLine = b.rule === 'oracle' ? (simBidLine.length >= 2 ? simBidLine : eligibleBidLine) : [];
+  const bidAtD = d => (match ? offerYieldAt(match, d) : lineAt(fundBidLine, d));
+  const sellOfferFee = match?.fee ?? (fromErg(st.defaults?.batcherFeeNanoErg ?? '5000000') ?? 0.005);
+  const rawBidD0 = bidAtD(D0);
+  const feeBidD0 = market === 'ERG' && b.rule === 'oracle' && face > 0 && rawBidD0 != null
+    ? feeAdjustedBidBps(face, rawBidD0, D0, sellOfferFee)
+    : null;
+  const sellUseFee = feeBidD0 != null && rawBidD0 != null && feeBidD0 - rawBidD0 >= 10;
+  const sellBidBtnBps = sellUseFee ? feeBidD0 : rawBidD0;
 
-  const cov = b.rule === 'oracle' ? (b.cov ?? coverage(b.collateral, b.repayment, market, st.oracle.price)) : null;
   // Profit and loss: what this sale pays against what the part sold cost you (null if unpriced).
   const rawBasis = paidOf(pos);
   const basis = rawBasis != null ? rawBasis * (pos.kind === 'shares' && pos.units > 0 ? units / pos.units : 1) : null;
@@ -168,6 +198,48 @@ function SellForm({ st, pos, list, setPid, match }) {
   const [pnlView, setPnlView] = useState('stats');
   const life = Math.max(1, b.maturity - at0), heldPct = Math.min(100, Math.max(0, (heldNow / life) * 100));
   const kindName = pos.kind === 'shares' ? `${num((pos.units / SHARES) * 100, 2, 0)} bond shares` : 'Bond unit';
+
+  const sellModeToggle = (
+    <Seg
+      size="sm"
+      label="Chart view"
+      value={graphMode}
+      onChange={setGraphMode}
+      options={[
+        ['order', 'Over fill time', 'How your APR or cash price changes while the ask waits until expiry'],
+        ['market', 'Full yield curve', 'Compare your maturing bond against the full market yield curve and scrub time until maturity'],
+      ]}
+    />
+  );
+
+  // Sample fixed price at today's best bid if user hasn't typed one yet when previewing the full yield curve
+  const previewCost = cost != null ? cost : priceForYield(face, seedBid ?? 800, D0);
+  const sellOverlay = useMemo(() => ({
+    type: 'point-path',
+    role: 'sell',
+    h,
+    expiryH,
+    maturityH: b.maturity,
+    face,
+    isFixedPrice: pricing === 'fixed',
+    hasTimeChange: true,
+    evalAt: at => {
+      const d = b.maturity - at;
+      if (!(d > 0)) return { d: 0, price: face, yieldBps: null };
+      if (pricing === 'fixed') {
+        return { d, price: previewCost, yieldBps: yieldForPrice(face, previewCost, d) };
+      }
+      const yv = twoPointAt(tp, at);
+      const p = Math.max(floorP || 0, roundUp(priceForYield(face, yv, d), market));
+      return { d, price: p, yieldBps: yieldForPrice(face, p, d) };
+    },
+  }), [h, expiryH, b.maturity, face, pricing, previewCost, tp.h0, tp.y0, tp.h1, tp.y1, floorP, market]);
+
+  const setFixedFromYield = bps => {
+    if (bps == null || !(face > 0)) return;
+    const p = roundUp(priceForYield(face, bps, D0), market);
+    setPricePct(Number(((p / face) * 100).toFixed(2)));
+  };
 
   return <div className={s.studio}>
     <div className={s.studioMain}>
@@ -197,15 +269,82 @@ function SellForm({ st, pos, list, setPid, match }) {
       <Section title="Price" sub={match ? `Matching offer ${short(match.id)}` : null} aside={<Seg label="Pricing" value={pricing} onChange={setPricing} options={[['yield', 'Moving APR'], ['fixed', 'Fixed price']]} />}>
         {pricing === 'yield' ? <>
           <div className={s.row}>
-            <Button size="sm" variant="ghost" onClick={() => setTp({ ...tp, y0: Math.round(bidAtD(D0) ?? tp.y0), y1: Math.round(bidAtD(D0) ?? tp.y1) })}>Best bid {pct(bidAtD(D0))} · sells now</Button>
+            <Button size="sm" variant="ghost" onClick={() => setTp({ ...tp, y0: Math.ceil((sellBidBtnBps ?? tp.y0) + (sellUseFee ? 1 : 0)), y1: Math.ceil((sellBidBtnBps ?? tp.y1) + (sellUseFee ? 1 : 0)) })} title={sellUseFee ? `Raw best bid is ${pct(rawBidD0)}; ${pct(feeBidD0)} accounts for the ~${num(sellOfferFee, 3, 0)} ERG offer batcher fee` : undefined}>Best bid {pct(sellBidBtnBps)}{sellUseFee ? ' (w/ fee)' : ''} · sells now</Button>
             <Button size="sm" variant="ghost" onClick={() => { const a = lineAt(mk.askLine, D0); if (a != null) setTp({ ...tp, y0: Math.round(a), y1: Math.round(a) }); }}>Best ask {pct(lineAt(mk.askLine, D0))}</Button>
           </div>
-          <TimeEditor tp={tp} onChange={setTp} h={h} end={expiryH} dAt={dAt} face={face} floor={floorP} bidAt={at => bidAtD(dAt(at))} label="sell" />
-          <div className={s.fields}><Field label="Price floor" hint="Never sells under this"><NumIn value={floorP} onChange={setFloorP} suffix={market} placeholder="none" /></Field><Field label="Ask expires" hint={whenFull(expiryH)}><DurIn value={expiryDays} onChange={v => setExpiryDays(Math.max(0.1, v || 7))} aria-label="Ask expires in" /></Field></div>
-        </> : <div className={s.fields}>
-          <Field label="Price" hint={pricePct ? `${amtU((face * pricePct) / 100, market)} for ${amtU(face, market)} face` : 'Percent of face'}><NumIn value={pricePct} onChange={setPricePct} suffix="% of face" placeholder="98.50" /></Field>
-          <Field label="Ask expires" hint={whenFull(expiryH)}><DurIn value={expiryDays} onChange={v => setExpiryDays(Math.max(0.1, v || 7))} aria-label="Ask expires in" /></Field>
-        </div>}
+          <div className={s.fields}>
+            <Field label="Price floor" hint="Never sells under this"><NumIn value={floorP} onChange={setFloorP} suffix={market} placeholder="none" /></Field>
+            <Field label="Ask expires" hint={whenFull(expiryH)}><DurIn value={expiryDays} onChange={v => setExpiryDays(Math.max(0.1, v || 7))} aria-label="Ask expires in" /></Field>
+          </div>
+          {graphMode === 'market' ? (
+            <FullYieldCurveView
+              st={st}
+              market={market}
+              metric={metric}
+              onMetricChange={setMetric}
+              modeToggle={sellModeToggle}
+              orderCover={compareCover}
+              bidCover={bidCover}
+              rule={b.rule}
+              sim={sim}
+              refFace={face}
+              overlay={sellOverlay}
+              costBasis={basis}
+              editHint="Switch to Over fill time to drag APR handles."
+            />
+          ) : (
+            <TimeEditor tp={tp} onChange={setTp} h={h} end={expiryH} dAt={dAt} face={face} floor={floorP} bidAt={at => bidAtD(dAt(at))} asset={market} feeErg={sellUseFee ? sellOfferFee : 0} costBasis={basis} view={metric} onViewChange={setMetric} modeToggle={sellModeToggle} label="sell" />
+          )}
+        </> : <>
+          <div className={s.row}>
+            <Button size="sm" variant="ghost" disabled={sellBidBtnBps == null} onClick={() => setFixedFromYield(sellUseFee ? sellBidBtnBps + 1 : sellBidBtnBps)} title={sellUseFee ? `Raw best bid is ${pct(rawBidD0)}; ${pct(feeBidD0)} accounts for the ~${num(sellOfferFee, 3, 0)} ERG offer batcher fee` : undefined}>Best bid {pct(sellBidBtnBps)}{sellUseFee ? ' (w/ fee)' : ''} · sells now</Button>
+            <Button size="sm" variant="ghost" disabled={lineAt(mk.askLine, D0) == null} onClick={() => setFixedFromYield(lineAt(mk.askLine, D0))}>Best ask {pct(lineAt(mk.askLine, D0))}</Button>
+          </div>
+          <div className={s.fields}>
+            <Field label="Price" hint={pricePct ? `${amtU((face * pricePct) / 100, market)} for ${amtU(face, market)} face` : 'Percent of face'}><NumIn value={pricePct} onChange={setPricePct} suffix="% of face" placeholder="98.50" /></Field>
+            <Field label="Ask expires" hint={whenFull(expiryH)}><DurIn value={expiryDays} onChange={v => setExpiryDays(Math.max(0.1, v || 7))} aria-label="Ask expires in" /></Field>
+          </div>
+          {graphMode === 'market' ? (
+            <FullYieldCurveView
+              st={st}
+              market={market}
+              metric={metric}
+              onMetricChange={setMetric}
+              modeToggle={sellModeToggle}
+              orderCover={compareCover}
+              bidCover={bidCover}
+              rule={b.rule}
+              sim={sim}
+              refFace={face}
+              overlay={sellOverlay}
+              costBasis={basis}
+              faceNote={cost == null ? `Previewing at today’s best bid until you set a fixed price above (face ${amtU(face, market)}).` : null}
+            />
+          ) : cost != null ? (
+            <FixedChart
+              principal={cost}
+              repayment={face}
+              h={h}
+              expiryH={expiryH}
+              dAt={dAt}
+              bidAt={at => bidAtD(dAt(at))}
+              asset={market}
+              feeErg={sellUseFee ? sellOfferFee : 0}
+              costBasis={basis}
+              role="sell"
+              payLabel="Buyer earns"
+              view={metric}
+              onViewChange={setMetric}
+              modeToggle={sellModeToggle}
+              note="A fixed price pays the same cash whenever it fills, so as maturity approaches the buyer’s APR climbs."
+            />
+          ) : (
+            <div className={s.callout} style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <span className={s.row} style={{ gap: 10 }}><Icon name="curve" size={16} /><span>Set a fixed price above (or click Best bid) to see how buyer APR and proceeds compare over time.</span></span>
+              <Button size="sm" variant="ghost" icon="chart" onClick={() => setGraphMode('market')}>Compare on full yield curve</Button>
+            </div>
+          )}
+        </>}
       </Section>
       <Section title="Profit and loss" sub={pricing === 'yield' ? 'What the sale pays against what you paid. A moving APR changes the price while the ask waits, so the result depends on when it fills.' : 'What the sale pays against what you paid. A fixed price pays the same whenever it fills.'}
         aside={basis != null ? <Seg size="sm" label="Profit and loss view" value={pnlView} onChange={setPnlView} options={[['stats', 'Summary'], ['graph', 'P&L graph']]} /> : null}>
@@ -294,6 +433,7 @@ export function SharesStudio({ st, params }) {
   const pos = list.find(p => p.id === pid) || (params.get('id') ? null : list[0]);
   const [type, setType] = useState('selective');
   const [sched, setSched] = useState({ start: h, opening: null, end: h + 720, floor: null, expiry: h + 2160 });
+  const [schedUnit, setSchedUnit] = useState('pct');
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     if (h > 0 && sched.start === 0) {
@@ -304,6 +444,18 @@ export function SharesStudio({ st, params }) {
   if (!pos) return <Section title="Choose a bond"><PositionPicker list={list} value={pid} onChange={setPid} st={st} /></Section>;
   const set = (k, v) => setSched({ ...sched, [k]: v });
   const ready = sched.opening > 0 && sched.floor > 0 && sched.floor <= sched.opening;
+  const rep = pos.bond.repayment || 0;
+  const showAbs = schedUnit === 'abs' && rep > 0;
+  const shownSched = showAbs
+    ? { ...sched, opening: (sched.opening / 100) * rep, floor: (sched.floor / 100) * rep }
+    : sched;
+  const onSchedChange = next => {
+    if (showAbs) {
+      setSched({ ...next, opening: +((next.opening / rep) * 100).toFixed(2), floor: +((next.floor / rep) * 100).toFixed(2) });
+    } else {
+      setSched(next);
+    }
+  };
   const fracBody = ready
     ? buildFractionalizeBody({
         vault: type,
@@ -323,12 +475,29 @@ export function SharesStudio({ st, params }) {
           <button className={s.choice} aria-pressed={type === 'dutch'} onClick={() => setType('dutch')}><strong>Dutch</strong><small>Always auctions the collateral for the repayment asset.</small></button>
         </div>
         <div className={s.fields}>
-          <Field label="Opening" hint="Of the repayment"><NumIn value={sched.opening} onChange={v => set('opening', v)} suffix="%" placeholder="100" /></Field>
-          <Field label="Floor" hint="Lend offers check this"><NumIn value={sched.floor} onChange={v => set('floor', v)} suffix="%" placeholder="90" /></Field>
+          <Field label="Opening" hint={sched.opening && rep ? `${amtU((sched.opening / 100) * rep, pos.bond.market)} of ${amtU(rep, pos.bond.market)}` : 'Of the repayment'}><NumIn value={sched.opening} onChange={v => set('opening', v)} suffix="%" placeholder="100" /></Field>
+          <Field label="Floor" hint={sched.floor && rep ? `${amtU((sched.floor / 100) * rep, pos.bond.market)} · lend offers check this` : 'Lend offers check this'}><NumIn value={sched.floor} onChange={v => set('floor', v)} suffix="%" placeholder="90" /></Field>
           <Field label="Falls over" hint={`From liquidation · ${durAlt(sched.end - sched.start)}`}><DurIn of="blocks" value={sched.end - sched.start} onChange={v => set('end', sched.start + Math.max(1, v || 720))} aria-label="Falls over" /></Field>
           <Field label="Held until" hint={`From liquidation · ${durAlt(sched.expiry - sched.start)}`}><DurIn of="blocks" value={sched.expiry - sched.start} onChange={v => set('expiry', sched.start + Math.max(sched.end - sched.start, v || 2160))} aria-label="Held until" /></Field>
         </div>
-        {ready ? <ScheduleEditor sched={sched} onChange={setSched} h={h} unit="%" lockStart yLabel={v => `${num(v, 0, 0)}%`} color="var(--zc-warn)" /> : <Callout icon="curve">Set an opening and a floor to draw the auction.</Callout>}
+        {ready ? (
+          <div className={s.editor}>
+            {rep > 0 && (
+              <div className={s.editorBar}>
+                <Seg size="sm" label="Auction chart unit" value={schedUnit} onChange={setSchedUnit} options={[['pct', '% of repayment'], ['abs', pos.bond.market]]} />
+              </div>
+            )}
+            <ScheduleEditor
+              sched={shownSched}
+              onChange={onSchedChange}
+              h={h}
+              unit={showAbs ? pos.bond.market : '%'}
+              lockStart
+              yLabel={v => (showAbs ? amt(v, pos.bond.market) : `${num(v, 0, 0)}%`)}
+              color="var(--zc-warn)"
+            />
+          </div>
+        ) : <Callout icon="curve">Set an opening and a floor to draw the auction.</Callout>}
       </Section>
     </div>
     <div className={s.studioSide}>

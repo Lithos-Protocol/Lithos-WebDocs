@@ -189,6 +189,40 @@ const config: Config = {
     } satisfies Preset.ThemeConfig,
 
   plugins: [
+    function lithosDevProxyPlugin() {
+      const target = process.env.LITHOS_API_TARGET || "http://127.0.0.1:9000";
+      return {
+        name: "lithos-dev-proxy",
+        configureWebpack(webpackConfig: { mode?: string }, isServer: boolean) {
+          if (isServer || webpackConfig?.mode !== "development") return {};
+          return {
+            devServer: {
+              proxy: [
+                {
+                  context: [
+                    "/sigmafi",
+                    "/dex",
+                    "/wallet",
+                    "/mining",
+                    "/collateral",
+                    "/stats",
+                    "/info",
+                    "/blocks",
+                    "/payments",
+                    "/forwards",
+                  ],
+                  target,
+                  changeOrigin: true,
+                  onProxyReq(proxyReq: { removeHeader: (name: string) => void }) {
+                    proxyReq.removeHeader("origin");
+                  },
+                },
+              ],
+            },
+          };
+        },
+      };
+    },
     [
       "docusaurus-plugin-openapi-docs",
       {

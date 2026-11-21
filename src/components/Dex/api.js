@@ -11,17 +11,14 @@
 /**
  * Where the client API lives.
  *
- * In production the site is served by Play from the same origin as the API, so
- * an empty base means `/dex/pool` resolves against whatever host served the page.
- * The Docusaurus dev server (:3000) does not proxy the API, so default to Play on
- * :9000 there instead — otherwise every request 404s against the dev server.
- * Either way, Settings can override it.
+ * In production the site is served by Play from the same origin as the API, and
+ * in local development (`yarn start` on :3000) the Docusaurus dev server proxies
+ * the API routes to the running Lithos Client (`LITHOS_API_TARGET`, default
+ * http://127.0.0.1:9000) to avoid CORS. An empty base resolves against the same
+ * origin in both cases; Settings can still override it to any custom host.
  */
 function defaultBase() {
-  if (typeof window === 'undefined') return '';
-  const { hostname, port } = window.location;
-  const isDevServer = (hostname === 'localhost' || hostname === '127.0.0.1') && port === '3000';
-  return isDevServer ? 'http://localhost:9000' : '';
+  return '';
 }
 
 /*

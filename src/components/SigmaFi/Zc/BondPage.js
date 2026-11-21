@@ -6,6 +6,7 @@ import { askInfo, bondOf } from './market';
 import { DAY, SHARES, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, twoPointAt } from './math';
 import Chart, { niceDomain } from './Chart';
 import { CurveEditor, TimeEditor } from './editors';
+import { formatMetricTick, metricMargin, metricOptions } from './StudioMarketChart';
 import { BondMark, Button, Cover, Empty, Hero, HoloMark, Icon, KV, Seg, Tag, Tip, Dur, When, Label, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, axisFromNow, durBoth, durAlt } from './format';
 import { FundAsk, Callout, TokenDot } from './modals';
@@ -101,7 +102,7 @@ function Terms({ st, hit }) {
         ['State', true, isOrder ? 'Open order box' : bond.state === 'repaid' ? 'Repaid' : bond.state === 'liquidated' ? 'Liquidated' : '2 units in the live bond'],
       ];
 
-  const valuePath = !isOrder && D > 0 && bond.maturity > h ? <ValueChart h={h} maturity={bond.maturity} face={face} bidAtD={bidAtD} ask={ask} cost={x?.paid != null ? x : null} /> : null;
+  const valuePath = !isOrder && D > 0 && bond.maturity > h ? <ValueChart h={h} maturity={bond.maturity} face={face} asset={market} bidAtD={bidAtD} ask={ask} cost={x?.paid != null ? x : null} /> : null;
   const facts = termFacts({ st, bond, ask, isOrder, market, frac, face, q: info?.q });
 
   return <>
@@ -113,14 +114,14 @@ function Terms({ st, hit }) {
     <div className={`${s.studio} ${s.asset}`}>
       <div className={s.studioMain}>
         <Section title={isOrder ? 'Pricing' : 'Value to maturity'} sub={isOrder ? null : 'What the bond is worth along the way at today’s best bid, and the ask’s own path.'}>
-          {isOrder && ask.pricing === 'window' && <CurveEditor readOnly h={h} points={ask.points || []} lo={ask.window.min} hi={ask.window.max} side="window" market={mk} cap={ask.cap} face={ask.repayment} />}
+          {isOrder && ask.pricing === 'window' && <CurveEditor readOnly h={h} points={ask.points || []} lo={ask.window.min} hi={ask.window.max} side="window" market={mk} cap={ask.cap} face={ask.repayment} asset={market} />}
           {isOrder && ask.pricing === 'window' && ask.principal >= ask.repayment && <Callout tone="warn" icon="alert">Minimum cash floor ({amtU(ask.principal, market)}) equals repayment ({amtU(ask.repayment, market)}), so realized APR is 0.00% across the entire window.</Callout>}
-          {isOrder && ask.pricing === 'yield' && ask.tp && <TimeEditor readOnly tp={ask.tp} h={h} end={ask.expiry} dAt={at => (ask.mode === 'fixed' ? ask.maturity - at : ask.duration)} face={ask.repayment} floor={ask.principal} bidAt={at => bidAtD(ask.mode === 'fixed' ? ask.maturity - at : ask.duration)} onChange={() => {}} />}
+          {isOrder && ask.pricing === 'yield' && ask.tp && <TimeEditor readOnly tp={ask.tp} h={h} end={ask.expiry} dAt={at => (ask.mode === 'fixed' ? ask.maturity - at : ask.duration)} face={ask.repayment} floor={ask.principal} bidAt={at => bidAtD(ask.mode === 'fixed' ? ask.maturity - at : ask.duration)} asset={market} onChange={() => {}} />}
           {isOrder && ask.pricing === 'fixed' && <KV rows={[['Principal', amtU(ask.principal, market)], ['Repayment', amtU(ask.repayment, market)], ['APR now', pct(info.q?.yield), 'bid', RATE_HELP]]} />}
-          {isOrder && ask.pricing === 'fixed' && ask.expiry > h && <FixedChart principal={ask.principal} repayment={ask.repayment} h={h} expiryH={ask.expiry} dAt={at => (ask.mode === 'term' ? ask.duration : ask.maturity - at)} bidAt={at => bidAtD(ask.mode === 'term' ? ask.duration : ask.maturity - at)} payLabel="Lender earns"
+          {isOrder && ask.pricing === 'fixed' && ask.expiry > h && <FixedChart principal={ask.principal} repayment={ask.repayment} h={h} expiryH={ask.expiry} dAt={at => (ask.mode === 'term' ? ask.duration : ask.maturity - at)} bidAt={at => bidAtD(ask.mode === 'term' ? ask.duration : ask.maturity - at)} asset={market} payLabel="Lender earns"
             note={ask.mode === 'term' ? 'Its maturity counts from the fill, so the APR is the same whenever it fills. Shaded where it clears today’s best bid.' : 'A fixed price to a fixed date: the later it fills, the higher the APR a lender earns. Shaded where it clears today’s best bid.'} />}
           {valuePath}
-          {!isOrder && ask?.pricing === 'yield' && ask.tp && <TimeEditor readOnly tp={ask.tp} h={h} end={ask.expiry} dAt={at => bond.maturity - at} face={face} floor={ask.floor} bidAt={at => bidAtD(bond.maturity - at)} label="sell" onChange={() => {}} />}
+          {!isOrder && ask?.pricing === 'yield' && ask.tp && <TimeEditor readOnly tp={ask.tp} h={h} end={ask.expiry} dAt={at => bond.maturity - at} face={face} floor={ask.floor} bidAt={at => bidAtD(bond.maturity - at)} asset={market} label="sell" onChange={() => {}} />}
           {!isOrder && !valuePath && !ask && <Callout icon="info">This bond is {bond.state || 'settled'}.</Callout>}
         </Section>
         {bond.collateral && <Section title="Collateral" sub={bond.rule === 'oracle' ? 'ERG at the oracle price and SigUSD at $1 count toward cover. Other tokens are locked and recovered, not counted.' : 'Maturity rule: nothing liquidates it before maturity.'}>
@@ -264,12 +265,18 @@ function CollateralView({ st, bond, market, cov, lp, guard }) {
   </div>;
 }
 
-function ValueChart({ h, maturity, face, bidAtD, ask, cost }) {
-  const [view, setView] = useState('price');
+function ValueChart({ h, maturity, face, asset, bidAtD, ask, cost }) {
+  const [view, setView] = useState('pct');
   const span = Math.max(1, maturity - h);
+  const priceVal = (p, d) => (view === 'abs' ? p : view === 'pct' ? (p / face) * 100 : yieldForPrice(face, p, d) / 100);
   const layers = useMemo(() => {
     const xs = Array.from({ length: 81 }, (_, i) => h + (span * i) / 80);
-    const val = xs.map(at => { const d = maturity - at, b = bidAtD(Math.max(1, d)); return { x: (at - h) / DAY, y: b == null ? null : view === 'price' ? (priceForYield(face, b, d) / face) * 100 : b / 100 }; });
+    const val = xs.map(at => {
+      const d = maturity - at, b = bidAtD(Math.max(1, d));
+      if (b == null) return { x: (at - h) / DAY, y: null };
+      const p = priceForYield(face, b, d);
+      return { x: (at - h) / DAY, y: view === 'abs' ? p : view === 'pct' ? (p / face) * 100 : b / 100 };
+    });
     const out = [{ type: 'area', key: 'a', color: 'var(--zc-bid)', opacity: 0.06, points: val }, { type: 'line', key: 'v', color: 'var(--zc-bid)', width: 2.2, points: val }];
     if (ask && (ask.pricing === 'yield' || ask.pricing === 'fixed')) {
       const end = Math.min(ask.expiry, maturity - 1);
@@ -277,20 +284,32 @@ function ValueChart({ h, maturity, face, bidAtD, ask, cost }) {
         const d = maturity - at;
         const y = ask.pricing === 'yield' && ask.tp ? twoPointAt(ask.tp, at) : yieldForPrice(face, ask.price, d);
         const p = Math.max(ask.floor || 0, ask.pricing === 'yield' ? priceForYield(face, y, d) : ask.price);
-        return { x: (at - h) / DAY, y: view === 'price' ? (p / face) * 100 : yieldForPrice(face, p, d) / 100 };
+        return { x: (at - h) / DAY, y: priceVal(p, d) };
       });
       out.push({ type: 'line', key: 'ask', color: 'var(--zc-ask)', width: 2.2, points: path });
     }
-    if (view === 'price') out.push({ type: 'hline', key: 'par', y: 100, color: 'var(--zc-muted)', label: 'face' });
+    if (view !== 'yield') out.push({ type: 'hline', key: 'par', y: view === 'abs' ? face : 100, color: 'var(--zc-muted)', label: view === 'abs' ? `face · ${amtU(face, asset)}` : 'face' });
     if (cost && cost.paid != null && cost.face > 0) {
-      out.push(view === 'price' ? { type: 'hline', key: 'cost', y: (cost.paid / cost.face) * 100, color: 'var(--zc-warn)', label: 'your cost' } : { type: 'hline', key: 'cost', y: (cost.entry || 0) / 100, color: 'var(--zc-warn)', label: 'your entry APR' });
+      out.push(view === 'abs'
+        ? { type: 'hline', key: 'cost', y: cost.paid, color: 'var(--zc-warn)', label: 'your cost' }
+        : view === 'pct'
+          ? { type: 'hline', key: 'cost', y: (cost.paid / cost.face) * 100, color: 'var(--zc-warn)', label: 'your cost' }
+          : { type: 'hline', key: 'cost', y: (cost.entry || 0) / 100, color: 'var(--zc-warn)', label: 'your entry APR' });
     }
     return out;
-  }, [h, maturity, face, view, span, ask?.id, cost?.paid]);
-  const yd = niceDomain(layers.flatMap(L => (L.points || []).map(p => p.y)).concat(view === 'price' ? [100] : []).concat(cost?.paid != null ? [view === 'price' ? (cost.paid / cost.face) * 100 : (cost.entry || 0) / 100] : []), 0.12, view !== 'price');
+  }, [h, maturity, face, asset, view, span, ask?.id, cost?.paid]);
+  const yd = niceDomain(
+    layers.flatMap(L => (L.points || []).map(p => p.y))
+      .concat(view === 'abs' ? [face] : view === 'pct' ? [100] : [])
+      .concat(cost?.paid != null ? [view === 'abs' ? cost.paid : view === 'pct' ? (cost.paid / cost.face) * 100 : (cost.entry || 0) / 100] : []),
+    0.12,
+    view === 'yield',
+  );
+  const ySpan = yd[1] - yd[0];
+  const margin = metricMargin(yd, view, asset);
   return <>
-    <div className={s.editorBar}><Seg size="sm" label="View" value={view} onChange={setView} options={[['price', 'Price'], ['yield', 'APR']]} /><span className={s.spacer} /><div className={s.legend}><span><i style={{ background: 'var(--zc-bid)' }} />At the best bid</span>{ask && ask.kind !== 'order' && <span><i style={{ background: 'var(--zc-ask)' }} />This ask</span>}{cost && <span><i style={{ background: 'var(--zc-warn)' }} />{view === 'price' ? 'Your cost' : 'Your entry'}</span>}</div></div>
-    <Chart height={260} label="Value to maturity" x={{ domain: [0, span / DAY], format: axisFromNow }} y={{ domain: yd, format: v => `${num(v, 1, 0)}%` }} layers={layers}
-      hover={xv => { const at = h + xv * DAY, d = maturity - at, b = bidAtD(Math.max(1, d)); return { body: <><header>{dateAt(Math.round(at))} <span className={s.dim}>· {days(Math.max(1, d))} left</span></header><div><span>Best bid</span><b className={s.bid}>{pct(b)}</b></div><div><span>Price</span><b>{b == null ? '—' : `${num((priceForYield(face, b, d) / face) * 100, 2)}%`}</b></div><div><span>Worth</span><b>{b == null ? '—' : `${num(priceForYield(face, b, d), 2)}`}</b></div></> }; }} />
+    <div className={s.editorBar}><Seg size="sm" label="View" value={view} onChange={setView} options={metricOptions(asset, face, false)} /><span className={s.spacer} /><div className={s.legend}><span><i style={{ background: 'var(--zc-bid)' }} />At the best bid</span>{ask && ask.kind !== 'order' && <span><i style={{ background: 'var(--zc-ask)' }} />This ask</span>}{cost && <span><i style={{ background: 'var(--zc-warn)' }} />{view === 'yield' ? 'Your entry' : 'Your cost'}</span>}</div></div>
+    <Chart height={260} label="Value to maturity" margin={margin} x={{ domain: [0, span / DAY], format: axisFromNow }} y={{ domain: yd, format: v => formatMetricTick(v, view, ySpan, asset) }} layers={layers}
+      hover={xv => { const at = h + xv * DAY, d = maturity - at, b = bidAtD(Math.max(1, d)); return { body: <><header>{dateAt(Math.round(at))} <span className={s.dim}>· {days(Math.max(1, d))} left</span></header><div><span>Best bid</span><b className={s.bid}>{pct(b)}</b></div><div><span>Price</span><b>{b == null ? '—' : `${num((priceForYield(face, b, d) / face) * 100, 2)}%`}</b></div><div><span>Worth</span><b>{b == null ? '—' : amtU(priceForYield(face, b, d), asset)}</b></div></> }; }} />
   </>;
 }

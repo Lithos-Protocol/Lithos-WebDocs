@@ -29,14 +29,52 @@ export function niceDomain(values, pad = 0.12, floor0 = false) {
   return [lo, hi];
 }
 
-function linePath(points, sx, sy, step) {
-  let d = '', open = false;
+function clipSeg(x1, y1, x2, y2, xmin, xmax, ymin, ymax) {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  const checks = [[-dx, x1 - xmin], [dx, xmax - x1], [-dy, y1 - ymin], [dy, ymax - y1]];
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return null;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+}
+function linePath(points, sx, sy, step, x0, x1, y0, y1) {
+  const clip = x0 != null && x1 != null && y0 != null && y1 != null;
+  let d = '', open = false, prev = null, lastX = NaN, lastY = NaN;
+  const emitSeg = (ax, ay, bx, by) => {
+    const seg = clip ? clipSeg(ax, ay, bx, by, x0, x1, y0, y1) : [ax, ay, bx, by];
+    if (!seg) { open = false; return; }
+    const X0 = sx(seg[0]), Y0 = sy(seg[1]), X1 = sx(seg[2]), Y1 = sy(seg[3]);
+    if (!open || Math.abs(X0 - lastX) > 0.25 || Math.abs(Y0 - lastY) > 0.25) {
+      d += `M${X0.toFixed(1)},${Y0.toFixed(1)}`;
+    }
+    d += `L${X1.toFixed(1)},${Y1.toFixed(1)}`;
+    open = true;
+    lastX = X1;
+    lastY = Y1;
+  };
   for (const p of points) {
-    if (p.y == null || !Number.isFinite(p.y)) { open = false; continue; }
-    const X = sx(p.x), Y = sy(p.y);
-    if (!open) { d += `M${X.toFixed(1)},${Y.toFixed(1)}`; open = true; }
-    else if (step) d += `H${X.toFixed(1)}V${Y.toFixed(1)}`;
-    else d += `L${X.toFixed(1)},${Y.toFixed(1)}`;
+    if (p.y == null || !Number.isFinite(p.y)) { open = false; prev = null; continue; }
+    if (prev) {
+      if (step) {
+        emitSeg(prev.x, prev.y, p.x, prev.y);
+        emitSeg(p.x, prev.y, p.x, p.y);
+      } else {
+        emitSeg(prev.x, prev.y, p.x, p.y);
+      }
+    }
+    prev = p;
   }
   return d;
 }
@@ -47,13 +85,14 @@ function areaPath(points, sx, sy, base) {
   return segs.filter(seg => seg.length > 1).map(seg => `M${sx(seg[0].x).toFixed(1)},${sy(base).toFixed(1)}` + seg.map(p => `L${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('') + `L${sx(seg[seg.length - 1].x).toFixed(1)},${sy(base).toFixed(1)}Z`).join('');
 }
 /* Shade where `upper` >= `lower` (both sampled on the same xs). */
-function crossPath(upper, lower, sx, sy) {
+function crossPath(upper, lower, sx, sy, y0, y1) {
+  const clampY = v => (y0 != null && y1 != null ? Math.min(y1, Math.max(y0, v)) : v);
   let d = '';
   let run = [];
   const flush = () => { if (run.length > 1) d += `M${run.map(p => `${sx(p.x).toFixed(1)},${sy(p.hi).toFixed(1)}`).join('L')}L${run.slice().reverse().map(p => `${sx(p.x).toFixed(1)},${sy(p.lo).toFixed(1)}`).join('L')}Z`; run = []; };
   for (let i = 0; i < upper.length; i++) {
     const u = upper[i], l = lower[i];
-    if (u?.y != null && l?.y != null && u.y >= l.y) run.push({ x: u.x, hi: u.y, lo: l.y }); else flush();
+    if (u?.y != null && l?.y != null && u.y >= l.y) run.push({ x: u.x, hi: clampY(u.y), lo: clampY(l.y) }); else flush();
   }
   flush();
   return d;
@@ -139,11 +178,11 @@ export default function Chart({ height = 300, x, y, layers = [], edit, hover, on
   const drawn = useMemo(() => layers.filter(Boolean).map((L, i) => {
     const key = L.key || i;
     switch (L.type) {
-      case 'line': return <path key={key} d={linePath(L.points, sx, sy, L.step)} fill="none" stroke={L.color} strokeWidth={L.width || 2} strokeDasharray={L.dash} opacity={L.opacity ?? 1} strokeLinejoin="round" strokeLinecap="round" />;
+      case 'line': return <path key={key} d={linePath(L.points, sx, sy, L.step, x0, x1, y0, y1)} fill="none" stroke={L.color} strokeWidth={L.width || 2} strokeDasharray={L.dash} opacity={L.opacity ?? 1} strokeLinejoin="round" strokeLinecap="round" />;
       case 'area': return <path key={key} d={areaPath(L.points.map(p => (p.y == null ? p : { ...p, y: Math.min(y1, Math.max(y0, p.y)) })), sx, sy, Math.min(y1, Math.max(y0, L.base ?? y0)))} fill={L.color} opacity={L.opacity ?? 0.12} />;
-      case 'cross': return <path key={key} d={crossPath(L.upper, L.lower, sx, sy)} fill={L.color} opacity={L.opacity ?? 0.18} />;
+      case 'cross': return <path key={key} d={crossPath(L.upper, L.lower, sx, sy, y0, y1)} fill={L.color} opacity={L.opacity ?? 0.18} />;
       case 'band': return <rect key={key} x={sx(Math.max(x0, L.x0))} y={m.t} width={Math.max(0, sx(Math.min(x1, L.x1)) - sx(Math.max(x0, L.x0)))} height={H} fill={L.color} opacity={L.opacity ?? 0.08} />;
-      case 'vline': return L.x < x0 || L.x > x1 ? null : <g key={key}><line x1={sx(L.x)} x2={sx(L.x)} y1={m.t} y2={m.t + H} stroke={L.color} strokeDasharray={L.dash || '3 4'} opacity={L.opacity ?? 0.7} />{L.label && <text x={sx(L.x) + 5} y={m.t + 11} className={s.chartNote} fill={L.color}>{L.label}</text>}</g>;
+      case 'vline': return L.x < x0 || L.x > x1 ? null : <g key={key}><line x1={sx(L.x)} x2={sx(L.x)} y1={m.t} y2={m.t + H} stroke={L.color} strokeDasharray={L.dash || '3 4'} opacity={L.opacity ?? 0.7} />{L.label && (() => { const px = sx(L.x), flip = px > m.l + W - 125; return <text x={flip ? px - 5 : px + 5} y={m.t + 11} textAnchor={flip ? 'end' : 'start'} className={s.chartNote} fill={L.color}>{L.label}</text>; })()}</g>;
       case 'hline': return L.y < y0 || L.y > y1 ? null : <g key={key}><line x1={m.l} x2={m.l + W} y1={sy(L.y)} y2={sy(L.y)} stroke={L.color} strokeDasharray={L.dash || '3 4'} opacity={L.opacity ?? 0.7} />{L.label && <text x={m.l + W - 4} y={sy(L.y) - 5} textAnchor="end" className={s.chartNote} fill={L.color}>{L.label}</text>}</g>;
       case 'bars': {
         const frac = L.frac ?? 0.22, max = L.max || Math.max(1e-9, ...L.points.map(p => p.v));
@@ -241,7 +280,7 @@ export default function Chart({ height = 300, x, y, layers = [], edit, hover, on
       {hx != null && drag == null && <line className={s.crosshair} x1={hxPx} x2={hxPx} y1={m.t} y2={m.t + H} />}
       {readout?.marks?.map((mk, i) => mk.y == null || mk.y < y0 || mk.y > y1 ? null : <circle key={i} cx={hxPx} cy={sy(mk.y)} r={4} fill={mk.color} stroke="var(--zc-bg)" strokeWidth={2} pointerEvents="none" />)}
       {edit && <g>
-        {edit.points.length > 1 && edit.guide === true && <path d={linePath(edit.points, sx, sy)} fill="none" stroke={edit.color} strokeWidth={2.5} strokeLinejoin="round" clipPath={`url(#${clipId})`} />}
+        {edit.points.length > 1 && edit.guide === true && <path d={linePath(edit.points, sx, sy, false, x0, x1, y0, y1)} fill="none" stroke={edit.color} strokeWidth={2.5} strokeLinejoin="round" clipPath={`url(#${clipId})`} />}
         {edit.points.map((p, i) => {
           if (p.x < x0 - 1e-9 || p.x > x1 + 1e-9 || p.y < y0 || p.y > y1) return null;
           const sel = edit.selected === i, locked = (typeof edit.lockX === 'function' ? edit.lockX(i) : edit.lockX) && (typeof edit.lockY === 'function' ? edit.lockY(i) : edit.lockY);

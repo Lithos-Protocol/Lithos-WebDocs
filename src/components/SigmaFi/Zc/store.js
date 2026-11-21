@@ -462,13 +462,16 @@ export const zc = {
    ============================================================ */
 
 /** `GET /sigmafi/zc/markets/{market}/curves` */
-export function useCurves(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false } = {}) {
+export function useCurves(st, market, { coverage = 150, kind = 'all', matchable = true, grid = false, enabled = true } = {}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const covBps = Math.round(coverage * 100);
   useEffect(() => {
-    if (!st.connected) return undefined;
+    if (!st.connected || !enabled) {
+      if (!enabled) { setData(null); setError(null); setLoading(false); }
+      return undefined;
+    }
     let alive = true;
     const ac = new AbortController();
     setLoading(true);
@@ -477,7 +480,7 @@ export function useCurves(st, market, { coverage = 150, kind = 'all', matchable 
       .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load curves.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; ac.abort(); };
-  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid]);
+  }, [st.connected, st.revision, st.refreshSeq, market, covBps, kind, matchable, grid, enabled]);
   return { curves: data, loading, error };
 }
 
@@ -606,7 +609,7 @@ export function useOffers(st, market, { coverage = 150, kind = 'all', matchable 
 }
 
 /** `GET /sigmafi/zc/markets/{market}/fills` */
-export function useFills(st, market, { windowBlocks = 7200, kind = 'all', via, limit = 200 } = {}) {
+export function useFills(st, market, { windowBlocks = 7200, kind = 'all', via, limit = 200, enabled = true } = {}) {
   const [fills, setFills] = useState([]);
   const [status, setStatus] = useState('loading');
   const [indexedTo, setIndexedTo] = useState(null);
@@ -616,7 +619,7 @@ export function useFills(st, market, { windowBlocks = 7200, kind = 'all', via, l
   // API `kind` takes new | resale | shares (or omitted for all); `resale` on UI includes both resale and shares so we filter client-side when needed.
   const apiKind = kind === 'new' || kind === 'shares' ? kind : undefined;
   useEffect(() => {
-    if (!st.connected) return undefined;
+    if (!st.connected || !enabled) return undefined;
     let alive = true;
     const ac = new AbortController();
     setLoading(true);
@@ -633,7 +636,7 @@ export function useFills(st, market, { windowBlocks = 7200, kind = 'all', via, l
       .catch(e => { if (alive && e?.name !== 'AbortError') setError(e?.message || 'Could not load fills.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; ac.abort(); };
-  }, [st.connected, st.revision, st.refreshSeq, market, fromHeight, apiKind, kind, via, limit]);
+  }, [st.connected, st.revision, st.refreshSeq, market, fromHeight, apiKind, kind, via, limit, enabled]);
   return { fills, status, indexedTo, loading, error };
 }
 

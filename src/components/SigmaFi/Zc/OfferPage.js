@@ -121,7 +121,7 @@ function OfferTerms({ st, offer, lookup }) {
     <div className={`${s.studio} ${s.asset}`}>
       <div className={s.studioMain}>
         <Section title="Yield curve" sub="The least APR it accepts at each time to maturity. It rolls with time: a bond with 30 days left always meets the 30-day point. Highlighted asks clear it now.">
-          <CurveEditor readOnly h={h} points={offer.points.length ? offer.points : [{ d: offer.minBlocks, y: offer.minYield }, { d: offer.maxBlocks, y: offer.minYield }]} lo={offer.minBlocks} hi={offer.maxBlocks} side="offer" market={market2} floor={offer.minYield} face={100} />
+          <CurveEditor readOnly h={h} points={offer.points.length ? offer.points : [{ d: offer.minBlocks, y: offer.minYield }, { d: offer.maxBlocks, y: offer.minYield }]} lo={offer.minBlocks} hi={offer.maxBlocks} side="offer" market={market2} floor={offer.minYield} face={offer.capital > 0 ? offer.capital : 100} capital={offer.capital} asset={m} />
         </Section>
         {perf && <Section title="Performance" sub="What this offer has done with your capital: the bonds it bought that you still hold, marked at today’s best bids, plus anything sold or claimed.">
           <div className={s.pnlGrid}>

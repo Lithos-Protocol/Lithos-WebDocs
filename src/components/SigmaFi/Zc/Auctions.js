@@ -60,7 +60,7 @@ export default function Auctions({ st }) {
           <Schedule pts={[{ x: Math.min(h, l.start) - 60, y: l.opening }, { x: l.start, y: l.opening }, { x: l.end, y: l.floor }, { x: l.expiry, y: l.floor }]} now={h} h={140} top={78} />
         </Stage>
         <div className={s.lotBody}>
-          <div className={s.lotHead}><Coin market={l.market} size={20} /><div><h3>{n} item{n === 1 ? '' : 's'}</h3><small>{short(l.id)}</small></div><span className={s.spacer} />{l.owner && <Tag tone="ask">Yours</Tag>}</div>
+          <div className={s.lotHead}><Coin market={l.market} size={20} /><div><h3>{n} item{n === 1 ? '' : 's'}</h3><small>{short(l.id)}</small></div><span className={s.spacer} />{l.borrowedByMe && !l.owner && <Tag tone="bid">Contains your loan</Tag>}{l.owner && <Tag tone="ask">Yours</Tag>}</div>
           <LotItems items={l.items} erg={l.erg} />
         </div>
         <div className={s.lotFoot}>{l.owner ? <Button variant="ghost" onClick={() => setModal({ type: 'cancel', id: l.id })}>Cancel</Button> : <Button variant="primary" disabled={price == null || !l.valid} onClick={() => setModal({ type: 'lot', l })}>{price == null ? 'Expired' : `Buy for ${amtU(price, l.market)}`}</Button>}</div>

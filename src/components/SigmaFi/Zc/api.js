@@ -273,7 +273,7 @@ export const getVerifiedTokens = ({ signal } = {}) =>
   req('/wallet/tokens/verified', { signal });
 
 /* ============================================================
-   Writes (18 endpoints + 18 /check twins)
+   Writes (19 endpoints + 19 /check twins)
    ============================================================ */
 
 /** 1. Orders */
@@ -354,31 +354,37 @@ export const checkLiquidate = (assetId, body = {}) =>
 export const liquidate = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/liquidate`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** 14. Claim */
+/** 14. Extinguish bond (borrower direct close) */
+export const checkExtinguish = (assetId, body = {}) =>
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/extinguish/check`, { method: 'POST', body: omitEmpty(body) });
+export const extinguish = (assetId, body = {}) =>
+  submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/extinguish`, { method: 'POST', auth: true, body: omitEmpty(body) }));
+
+/** 15. Claim */
 export const checkClaim = (tokenId, body = {}) =>
   req(`/sigmafi/zc/claims/${enc(tokenId)}/check`, { method: 'POST', body: omitEmpty(body) });
 export const claim = (tokenId, body = {}) =>
   submitted(req(`/sigmafi/zc/claims/${enc(tokenId)}`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** 15. Create wrap */
+/** 16. Create wrap */
 export const checkCreateWrap = body =>
   req('/sigmafi/zc/wraps/check', { method: 'POST', body: omitEmpty(body) });
 export const createWrap = body =>
   submitted(req('/sigmafi/zc/wraps', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** 16. Run mint (share mint or wrap mint) */
+/** 17. Run mint (share mint or wrap mint) */
 export const checkMint = (boxId, body = {}) =>
   req(`/sigmafi/zc/mints/${enc(boxId)}/check`, { method: 'POST', body: omitEmpty(body) });
 export const mint = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/mints/${enc(boxId)}`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** 17. Unwrap */
+/** 18. Unwrap */
 export const checkUnwrap = (receiptId, body = {}) =>
   req(`/sigmafi/zc/wraps/${enc(receiptId)}/unwrap/check`, { method: 'POST', body: omitEmpty(body) });
 export const unwrap = (receiptId, body = {}) =>
   submitted(req(`/sigmafi/zc/wraps/${enc(receiptId)}/unwrap`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** 18. Cancel box */
+/** 19. Cancel box */
 export const checkCancel = boxId =>
   req(`/sigmafi/zc/boxes/${enc(boxId)}/cancel/check`, { method: 'POST' });
 export const cancel = boxId =>

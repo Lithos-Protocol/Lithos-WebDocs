@@ -1780,7 +1780,7 @@ const sidebar: SidebarsConfig = {
     {
       type: "category",
       label: "SigmaFi ZC Standard",
-      description: "Borrow, lend, sell, auction, fractionalize and wrap ZC Standard bonds, with live curves, order books and simulation",
+      description: "Borrow, lend, sell, extinguish, auction, fractionalize and wrap ZC Standard bonds, with live curves, order books and simulation",
       link: {
         type: "doc",
         id: "lithosapi/sigmafi-zc",
@@ -2024,6 +2024,18 @@ const sidebar: SidebarsConfig = {
           type: "doc",
           id: "lithosapi/liquidate-zc-bond",
           label: "Liquidate a bond",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/check-extinguish-zc-bond",
+          label: "Extinguish a bond (quote)",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/extinguish-zc-bond",
+          label: "Extinguish a bond",
           className: "api-method post",
         },
         {

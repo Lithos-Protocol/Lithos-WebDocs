@@ -1,6 +1,6 @@
 /* Pure adapters between Lithos Client `/sigmafi/zc/*` JSON and the ZC Standard UI models.
  * Raw amounts cross the wire as integer decimal strings; this module handles BigInt-safe
- * conversion to/from display units and builds exact request bodies for all 18 writes + simulate. */
+ * conversion to/from display units and builds exact request bodies for all 19 writes + simulate. */
 import { SHARES, DAY } from './math';
 
 export const SIGUSD_ID = '03faf2cb329f2e90d6d23b58d91bbb6c046aa143261cc21f52fbe2824bfcbf04';
@@ -262,6 +262,7 @@ export function adaptBond(raw, tokenMap = {}) {
     vault: null,
     pending: !!raw.pending,
     mine: !!raw.mine,
+    borrowedByMe: !!(raw.borrowedByMe ?? raw.mine),
     checks: raw.checks || [],
     _raw: raw,
   };
@@ -331,6 +332,7 @@ export function adaptAsk(raw, tokenMap = {}) {
       created: raw.created,
       pending: !!raw.pending,
       owner: !!raw.mine,
+      borrowedByMe: !!(raw.borrowedByMe ?? raw.mine),
       contract: raw.contract,
       market,
       kind: 'order',
@@ -387,6 +389,7 @@ export function adaptAsk(raw, tokenMap = {}) {
     created: raw.created,
     pending: !!raw.pending,
     owner: !!raw.mine,
+    borrowedByMe: !!(raw.borrowedByMe ?? bond?.borrowedByMe ?? bond?.mine),
     contract: raw.contract,
     market,
     kind: raw.kind === 'shares' ? 'shares' : 'unit',
@@ -476,10 +479,12 @@ export function adaptCurves(raw, market) {
   const askLine = (raw.askLine || []).map(p => ({ d: p.blocks, y: p.bps, id: p.askId || null }));
   const askDots = (raw.askDots || []).map(p => ({
     id: p.askId,
+    kind: p.kind === 'new' ? 'order' : p.kind === 'shares' ? 'shares' : p.kind ? 'unit' : undefined,
     d: p.blocks,
     yield: p.bps,
     ok: p.ok !== false,
     pending: !!p.pending,
+    borrowedByMe: !!p.borrowedByMe,
   }));
   const windows = (raw.windows || []).map(w => ({
     id: w.askId,
@@ -529,6 +534,7 @@ export function adaptOrderbook(raw, market, band = null, isRange = true) {
       d: r.blocks,
       window: !!r.window,
       ok: r.ok !== false,
+      borrowedByMe: !!r.borrowedByMe,
       reason: reasonText(r.reason, r.ok === false ? 'paused' : 'ok'),
     }))
     // UI Book reverses `asks` so the highest-APR ask sits right above the spread.
@@ -594,6 +600,8 @@ export function adaptLot(raw, tokenMap = {}) {
     chainId: raw.chainId || raw.boxId,
     pending: !!raw.pending,
     owner: !!raw.mine,
+    borrowedByMe: !!raw.borrowedByMe,
+    borrowedBondIds: raw.borrowedBondIds || [],
     market,
     items: (raw.items || []).map(t => describeToken(t.tokenId, t.amount, tokenMap)),
     erg,
@@ -711,6 +719,7 @@ export function adaptPortfolio(raw, tokenMap = {}, auctionsLots = []) {
       kind: isShares ? 'shares' : 'unit',
       units,
       unitsRaw: String(item.units || '1'),
+      borrowedByMe: !!(item.borrowedByMe ?? bond?.borrowedByMe ?? bond?.mine),
       status: item.status,
       bond,
       shares: item.shares || null,
@@ -734,6 +743,7 @@ export function adaptPortfolio(raw, tokenMap = {}, auctionsLots = []) {
       side: 'borrow',
       kind: 'unit',
       units: 1,
+      holdsUnit: !!item.holdsUnit,
       status: item.status === 'liquidatable' ? 'overdue' : item.status,
       bond,
       actions: actionsMap,
@@ -838,7 +848,7 @@ export function adaptActivity(ev) {
   const amtRaw = ev.amounts?.amount;
   const amtVal = m && amtRaw && amtRaw !== '0' ? fromMarket(amtRaw, m) : null;
   const amtStr = amtVal != null ? `${Number(amtVal).toLocaleString('en-US', { maximumFractionDigits: m === 'ERG' ? 3 : 2 })} ${m}` : '';
-  const ref = ev.refs?.bondId || ev.refs?.boxId || ev.refs?.offerId || ev.txId || '';
+  const ref = ev.refs?.assetId || ev.refs?.bondId || ev.refs?.boxId || ev.refs?.offerId || ev.txId || '';
   const shortRef = ref ? `${ref.slice(0, 6)}…${ref.slice(-4)}` : '';
   const contract = ev.refs?.contract;
   const labels = {
@@ -850,8 +860,11 @@ export function adaptActivity(ev) {
     lotSold: `Lot sold${amtStr ? ` for ${amtStr}` : ''}`,
     repaid: `Repaid ${amtStr || 'loan'}${shortRef ? ` · ${shortRef}` : ''}`,
     liquidated: `Bond liquidated${shortRef ? ` · ${shortRef}` : ''}`,
+    extinguished: `Extinguished bond${amtStr ? ` (${amtStr} face)` : ''}${shortRef ? ` · ${shortRef}` : ''}`,
     recollateralized: `Added collateral${shortRef ? ` · ${shortRef}` : ''}`,
-    claimed: `Claimed settlement${amtStr ? ` (${amtStr})` : ''}`,
+    claimed: ev.refs?.unfractionalized === 'true'
+      ? `Un-fractionalized shares into bond unit${shortRef ? ` · ${shortRef}` : ''}`
+      : `Claimed settlement${amtStr ? ` (${amtStr})` : ''}`,
     pulled: `Pulled settlement into share vault${shortRef ? ` · ${shortRef}` : ''}`,
     sharesMinted: `Minted bond shares${shortRef ? ` · ${shortRef}` : ''}`,
     wrapped: `Wrapped token${shortRef ? ` · ${shortRef}` : ''}`,

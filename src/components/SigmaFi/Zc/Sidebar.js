@@ -33,10 +33,12 @@ export function AskPanel({ ask, st, rb, onClose, onFund }) {
   const shocked = bond?.rule === 'oracle' && oraclePrice > 0 ? coverage(bond.collateral, bond.repayment, m, oraclePrice * (1 + shock / 100)) : null;
   const guard = info.guard;
   const mine = !!ask.owner;
+  const buyback = !!ask.borrowedByMe && ask.kind !== 'order' && !mine;
   return <div className={s.sideCard} aria-label="Selected ask">
     <div className={s.sideHead}>
       <BondMark kind={kind} size={32} bond={bond} order={ask.kind === 'order' ? ask : null} units={ask.units} oracle={oraclePrice} />
       <span><strong>{KIND[ask.kind]} · {m}</strong><small>{pricingName(ask)} · {short(ask.id)}</small></span>
+      {buyback && <Tag tone="bid">Your loan</Tag>}
       <Tag tone={mine ? 'ask' : info.ok ? 'bid' : 'warn'}>{ask.pending ? 'Pending' : mine ? 'Yours' : info.ok ? 'Tradable' : info.reason}</Tag>
       <button className={s.iconBtn} onClick={onClose} aria-label="Close and show the order ticket" title="Back to the order ticket"><Icon name="close" size={15} /></button>
     </div>
@@ -70,10 +72,10 @@ export function AskPanel({ ask, st, rb, onClose, onFund }) {
     </>}
     <div className={s.sideActions}>
       {mine ? <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/portfolio`}>Manage in portfolio</Link>
-        : <Button variant="bid" disabled={!info.usable} onClick={onFund}>{info.usable ? `${ask.kind === 'order' ? 'Fund' : 'Buy'} ${q ? amtU(q.cost, m) : ''}` : info.reason}<Icon name="arrow" size={14} /></Button>}
+        : <Button variant="bid" disabled={!info.usable} onClick={onFund}>{info.usable ? `${ask.kind === 'order' ? 'Fund' : buyback ? 'Buy back' : 'Buy'} ${q ? amtU(q.cost, m) : ''}` : info.reason}<Icon name="arrow" size={14} /></Button>}
       <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/bond?id=${ask.id}`} title="Full terms and verification" aria-label="Full terms and verification"><Icon name="external" size={15} /></Link>
     </div>
-    <p className={s.sideNote}>{mine ? 'Your own listing. Cancel or reprice it from the portfolio.' : 'The next step shows the exact quote to review. Full terms adds verification and the collateral.'}</p>
+    <p className={s.sideNote}>{mine ? 'Your own listing. Cancel or reprice it from the portfolio.' : buyback ? 'This listing sells your own loan. Buy it back to extinguish the bond and unlock your collateral without repaying full face value.' : 'The next step shows the exact quote to review. Full terms adds verification and the collateral.'}</p>
   </div>;
 }
 

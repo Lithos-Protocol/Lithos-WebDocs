@@ -223,9 +223,16 @@ export function FundAsk({ ask, st, onClose }) {
     }
   };
 
-  return <Modal title={ask.kind === 'order' ? 'Fund a new loan' : ask.kind === 'shares' ? 'Buy shares' : 'Buy a bond'} eyebrow={`${m} · ${short(ask.id)}`} onClose={onClose}
-    footer={<><Link to={`${ROOT}/bond?id=${ask.id}`} className={`${s.btn} ${s.btn_quiet}`} onClick={onClose}>Full terms</Link><Button variant="bid" disabled={sending || checking || !quote || refused || short_ || !api.hasApiKey() || oracleRefreshing} onClick={go}>{sending ? 'Signing…' : oracleRefreshing ? 'Waiting for oracle…' : info.usable ? `Lend ${amtU(quotedCost, m)}` : info.reason}</Button></>}>
+  const buyback = !!ask.borrowedByMe && ask.kind !== 'order' && !ask.owner;
+
+  return <Modal title={ask.kind === 'order' ? 'Fund a new loan' : buyback ? (ask.kind === 'shares' ? 'Buy back your bond shares' : 'Buy back your bond') : ask.kind === 'shares' ? 'Buy shares' : 'Buy a bond'} eyebrow={`${m} · ${short(ask.id)}`} onClose={onClose}
+    footer={<><Link to={`${ROOT}/bond?id=${ask.id}`} className={`${s.btn} ${s.btn_quiet}`} onClick={onClose}>Full terms</Link><Button variant="bid" disabled={sending || checking || !quote || refused || short_ || !api.hasApiKey() || oracleRefreshing} onClick={go}>{sending ? 'Signing…' : oracleRefreshing ? 'Waiting for oracle…' : info.usable ? `${buyback ? 'Buy back' : 'Lend'} ${amtU(quotedCost, m)}` : info.reason}</Button></>}>
     <Hero label="APR to maturity" value={pct(quotedYield)} tone="bid" sub={quotedCost != null && face ? `${num((quotedCost / face) * 100, 2)}% of face · ${durLong(quotedD || 0)} to maturity · simple, before fees` : null} />
+    {buyback && <Callout tone="bid" icon="bolt">
+      {ask.kind === 'shares'
+        ? 'These shares back a bond you borrowed for. Holding all 100 shares lets you final-claim the bond unit and extinguish your loan.'
+        : `This is your own loan's bond unit. Buying it back lets you extinguish the bond from your Portfolio or the bond page to unlock your collateral and the fee reserve without repaying full face value.${ask.pricing === 'yield' ? ' Priced asks settle first; extinguish runs in a second transaction once you hold the unit.' : ''}`}
+    </Callout>}
     {isWindow && picks.length > 0 && <div className={s.field}><span className={s.fieldLabel}>You pick the maturity</span>
       <input type="range" min={0} max={picks.length - 1} value={Math.max(0, picks.indexOf(pick))} onChange={e => setPick(picks[+e.target.value])} aria-label="Maturity" />
       <span className={s.fieldHint}>{dateAt(st.height + pick)} · #{num(st.height + pick, 0, 0)} · {durLong(pick)}{(st.height + pick) % GRID === 0 ? ' · grid height' : ''}</span></div>}
@@ -381,6 +388,79 @@ export function Repay({ pos, st, onClose }) {
   </Modal>;
 }
 
+/* ---------- Extinguish (borrower direct close by burning all 3 bond units) ---------- */
+export function Extinguish({ bond, st, onClose }) {
+  const m = bond.market || 'SigUSD';
+  const [sending, setSending] = useState(false);
+  const [sendErr, setSendErr] = useState(null);
+
+  const { quote, checking, error: checkErr, requote } = useCheck(
+    () => api.checkExtinguish(bond.id, {}),
+    [bond.id],
+    { delay: 40 },
+  );
+  const refused = (quote?.refusals?.length || 0) > 0;
+
+  const returnEntries = useMemo(() => {
+    const r = quote?.terms?.returns;
+    if (r) {
+      const out = [];
+      const ergVal = fromErg(r.nanoErg);
+      if (ergVal > 0) out.push({ label: 'ERG', val: ergVal, dec: 3, min: 0 });
+      for (const t of r.tokens || []) {
+        const id = String(t.tokenId).toLowerCase();
+        if (id === SIGUSD_ID) out.push({ label: 'SigUSD', val: fromRaw(t.amount, 2), dec: 2, min: 2 });
+        else {
+          const meta = st?.tokens?.[id];
+          const d = meta?.decimals ?? 0;
+          out.push({ label: meta?.ticker || short(id), val: fromRaw(t.amount, d), dec: Math.min(d, 4), min: 0 });
+        }
+      }
+      return out;
+    }
+    const out = [];
+    const totalErg = (bond.collateral?.erg || 0) + (bond.reserve || 0) - 0.001;
+    if (totalErg > 0) out.push({ label: 'ERG', val: totalErg, dec: 3, min: 0 });
+    if (bond.collateral?.usd > 0) out.push({ label: 'SigUSD', val: bond.collateral.usd, dec: 2, min: 2 });
+    for (const t of bond.collateral?.tokens || []) {
+      const d = t.decimals ?? 0;
+      out.push({ label: t.ticker || short(t.id), val: t.amount, dec: Math.min(d, 4), min: 0 });
+    }
+    return out;
+  }, [quote, bond, st?.tokens]);
+
+  const submit = async () => {
+    setSending(true);
+    setSendErr(null);
+    try {
+      const limits = limitsFromQuote(quote, null);
+      const res = await api.extinguish(bond.id, limits ? { limits } : {});
+      notifyResult(res, `Extinguished bond ${short(bond.id)}`);
+      await zc.refresh();
+      onClose();
+    } catch (e) {
+      setSendErr(e?.message || 'Extinguish failed.');
+      if (e instanceof api.StateChangedError) requote();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return <Modal title="Extinguish bond" eyebrow={`Close loan · ${m} · ${short(bond.id)}`} onClose={onClose}
+    footer={<><Button variant="quiet" onClick={onClose} disabled={sending}>Cancel</Button><Button variant="bid" disabled={sending || checking || !quote || refused || !api.hasApiKey()} onClick={submit}>{sending ? 'Signing…' : 'Extinguish & unlock collateral'}</Button></>}>
+    <Hero label="Returned to your wallet" value={returnEntries.map(e => `${num(e.val, e.dec, e.min)} ${e.label}`).join(' + ') || '—'} tone="bid" sub="Collateral plus lender fee reserve, minus miner fee" />
+    <Callout tone="bid" icon="bolt">Burns all 3 bond units (the 2 locked in the bond plus your circulating unit) directly on the bond, skipping BondVault. Valid at any height, with no repayment required.</Callout>
+    <KV rows={[
+      ['Bond', short(bond.id)],
+      ['Face value cancelled', amtU(bond.repayment, m)],
+      ['Fee reserve returned', `${num(bond.reserve ?? 0.05, 4, 0)} ERG`],
+      ['Burns', `3 units of ${short(bond.id)}`],
+      ...feeRows(quote),
+    ]} />
+    <QuoteFeedback quote={quote} checking={checking} checkErr={checkErr} sendErr={sendErr} oracleRefreshing={false} />
+  </Modal>;
+}
+
 /* ---------- AddCollateral (supports ERG and SigUSD collateral top-ups) ---------- */
 export function AddCollateral({ pos, st, onClose }) {
   const b = pos.bond, m = b.market;
@@ -448,6 +528,7 @@ export function Claim({ pos, st, onClose }) {
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState(null);
   const tokenId = pos.tokenId || pos.bond?.id;
+  const isUnfrac = pos.kind === 'shares' && (pos.status === 'live' || pos.status === 'maturedUnpaid');
   const body = useMemo(() => (pos.kind === 'shares' && pos.unitsRaw ? { units: pos.unitsRaw } : {}), [pos.kind, pos.unitsRaw]);
 
   const oracleRefreshing = useOracleRefreshing();
@@ -460,22 +541,26 @@ export function Claim({ pos, st, onClose }) {
 
   const payoutEntries = useMemo(() => {
     const p = quote?.terms?.payout;
+    const bondIdLower = pos.bond?.id?.toLowerCase();
     if (p) {
       const out = [];
       const ergVal = fromErg(p.nanoErg);
-      if (ergVal > 0) out.push(['ERG', ergVal]);
+      if (ergVal > 0) out.push({ label: 'ERG', val: ergVal, dec: 3, min: 0 });
       for (const t of p.tokens || []) {
         const id = String(t.tokenId).toLowerCase();
-        if (id === SIGUSD_ID) out.push(['SigUSD', fromRaw(t.amount, 2)]);
+        if (id === SIGUSD_ID) out.push({ label: 'SigUSD', val: fromRaw(t.amount, 2), dec: 2, min: 2 });
+        else if (bondIdLower && id === bondIdLower) out.push({ label: 'bond unit', val: Number(t.amount), dec: 0, min: 0 });
         else {
           const meta = st?.tokens?.[id];
-          out.push([meta?.ticker || short(id), fromRaw(t.amount, meta?.decimals ?? 0)]);
+          const d = meta?.decimals ?? 0;
+          out.push({ label: meta?.ticker || short(id), val: fromRaw(t.amount, d), dec: Math.min(d, 4), min: 0 });
         }
       }
       return out;
     }
-    return Object.entries(pos.settlement || {});
-  }, [quote, pos.settlement, st?.tokens]);
+    if (isUnfrac) return [{ label: 'bond unit', val: 1, dec: 0, min: 0 }];
+    return Object.entries(pos.settlement || {}).map(([k, v]) => ({ label: k, val: v, dec: k === 'ERG' ? 3 : 2, min: k === 'ERG' ? 0 : 2 }));
+  }, [quote, pos.settlement, pos.bond?.id, isUnfrac, st?.tokens]);
 
   const submit = async () => {
     setSending(true);
@@ -483,11 +568,11 @@ export function Claim({ pos, st, onClose }) {
     try {
       const limits = limitsFromQuote(quote, null);
       const res = await api.claim(tokenId, { ...body, ...(limits ? { limits } : {}) });
-      notifyResult(res, 'Claimed settlement');
+      notifyResult(res, isUnfrac ? 'Recovered bond unit from share vault' : 'Claimed settlement');
       await zc.refresh();
       onClose();
     } catch (e) {
-      setSendErr(e?.message || 'Claim failed.');
+      setSendErr(e?.message || (isUnfrac ? 'Un-fractionalize failed.' : 'Claim failed.'));
       if (e instanceof api.StateChangedError) requote();
     } finally {
       setSending(false);
@@ -509,12 +594,12 @@ export function Claim({ pos, st, onClose }) {
     }
   };
 
-  return <Modal title="Claim settlement" onClose={onClose}
+  return <Modal title={isUnfrac ? 'Un-fractionalize shares' : 'Claim settlement'} onClose={onClose}
     footer={<>
       {needsPull && <Button variant="ghost" disabled={sending || !api.hasApiKey() || oracleRefreshing} onClick={runPull}>Pull vault first</Button>}
-      <Button variant="bid" disabled={sending || checking || !quote || refused || !api.hasApiKey() || oracleRefreshing} onClick={submit}>{sending ? 'Signing…' : oracleRefreshing ? 'Waiting for oracle…' : 'Claim'}</Button>
+      <Button variant="bid" disabled={sending || checking || !quote || refused || !api.hasApiKey() || oracleRefreshing} onClick={submit}>{sending ? 'Signing…' : oracleRefreshing ? 'Waiting for oracle…' : isUnfrac ? 'Un-fractionalize' : 'Claim'}</Button>
     </>}>
-    <Hero label="You receive" value={payoutEntries.map(([m, v]) => `${amt(v, m)} ${m}`).join(' + ') || '—'} tone="bid" sub={pos.kind === 'shares' ? 'Pro rata for your shares' : 'Burns the bond unit'} />
+    <Hero label="You receive" value={payoutEntries.map(e => `${num(e.val, e.dec, e.min)} ${e.label}`).join(' + ') || '—'} tone="bid" sub={isUnfrac ? 'Burns all remaining shares to recover the underlying bond unit' : pos.kind === 'shares' ? 'Pro rata for your shares' : 'Burns the bond unit'} />
     {quote?.fees?.length > 0 && <KV rows={feeRows(quote)} />}
     <QuoteFeedback quote={quote} checking={checking} checkErr={checkErr} sendErr={sendErr} oracleRefreshing={oracleRefreshing} />
   </Modal>;
@@ -582,6 +667,7 @@ export function BuyLot({ lot, st, onClose }) {
   return <Modal title="Buy this lot" eyebrow={`Sale auction · ${short(lot.id)}`} onClose={onClose}
     footer={<Button variant="primary" disabled={price == null || short_ || sending || checking || !quote || refused || !api.hasApiKey() || oracleRefreshing} onClick={submit}>{sending ? 'Signing…' : oracleRefreshing ? 'Waiting for oracle…' : `Buy for ${amtU(price, lot.market)}`}</Button>}>
     <Hero label="Price now" value={amt(price, lot.market)} unit={lot.market} sub={st.height < lot.end ? `Falls to ${amtU(lot.floor, lot.market)} by ${dateAt(lot.end)}` : `Held at the floor until ${dateAt(lot.expiry)}`} />
+    {lot.borrowedByMe && <Callout tone="bid" icon="bolt">This lot includes a bond unit or shares from a loan you borrowed for. Buying it lets you extinguish that bond to unlock your collateral.</Callout>}
     <LotItems items={lot.items} erg={lot.erg} />
     {quote?.fees?.length > 0 && <KV rows={feeRows(quote)} />}
     {short_ && <Callout tone="bad" icon="alert">Your wallet holds {amtU(st.wallet[lot.market], lot.market)}.</Callout>}

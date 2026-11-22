@@ -9,7 +9,7 @@ import { CurveEditor, TimeEditor } from './editors';
 import { formatMetricTick, metricMargin, metricOptions } from './StudioMarketChart';
 import { BondMark, Button, Cover, Empty, Hero, HoloMark, Icon, KV, Seg, Tag, Tip, Dur, When, Label, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, axisFromNow, durBoth, durAlt } from './format';
-import { FundAsk, Callout, TokenDot } from './modals';
+import { AddCollateral, Callout, Claim, Extinguish, FundAsk, Repay, TokenDot } from './modals';
 import { FixedChart, Section, Ticket, useMarketCurves } from './Studio';
 import { RATE_HELP, pricingName } from './bits';
 import { positionPnl, signed, tone, PNL_HELP } from './pnl';
@@ -32,12 +32,17 @@ export default function BondPage({ st, id }) {
   // If the id resolves to an offer, render the Offer page directly.
   if (lookup?.type === 'offer') return <OfferPage st={st} id={id} />;
 
-  // Match against this wallet's portfolio position (if loaded) for cost basis & P&L.
-  const matchedPos = useMemo(() => {
-    if (!id) return null;
+  // Match against this wallet's portfolio positions (both lend & borrow sides) for cost basis, P&L & extinguish.
+  const { matchedBorrow, matchedLend } = useMemo(() => {
+    if (!id) return { matchedBorrow: null, matchedLend: null };
     const needle = id.trim().toLowerCase();
-    return (st.positions || []).find(p => p.id?.toLowerCase() === needle || p.bond?.id?.toLowerCase() === needle) || null;
+    const list = st.positions || [];
+    return {
+      matchedBorrow: list.find(p => p.side === 'borrow' && p.bond?.id?.toLowerCase() === needle) || null,
+      matchedLend: list.find(p => p.side === 'lend' && (p.id?.toLowerCase() === needle || p.bond?.id?.toLowerCase() === needle)) || null,
+    };
   }, [st.positions, id]);
+  const matchedPos = matchedLend || matchedBorrow;
 
   if (!id) {
     return <div style={{ paddingTop: 30 }}><Empty icon="search" title="No id provided"><Link to={`${ROOT}/search`} className={`${s.btn} ${s.btn_ghost}`}>Search</Link></Empty></div>;
@@ -53,12 +58,17 @@ export default function BondPage({ st, id }) {
   if (lookup?.ask) {
     const ask = lookup.ask;
     const bond = bondOf(ask);
-    hit = { ask, pos: matchedPos, bond, kind: ask.kind, mine: !!ask.owner || !!matchedPos, note: lookup.note };
+    const borrowPos = matchedBorrow || (bond?.id ? (st.positions || []).find(p => p.side === 'borrow' && p.bond?.id === bond.id) : null);
+    const isMyLoan = !!(ask.borrowedByMe || bond?.borrowedByMe || bond?.mine || borrowPos);
+    hit = { ask, pos: matchedPos, borrowPos, lendPos: matchedLend, bond, kind: ask.kind, mine: !!ask.owner, borrowedByMe: isMyLoan, note: lookup.note };
   } else if (lookup?.bond) {
     const bond = lookup.bond;
-    hit = { pos: matchedPos, bond, kind: matchedPos?.kind === 'shares' ? 'shares' : 'unit', mine: !!bond.mine || !!matchedPos, note: lookup.note };
+    const borrowPos = matchedBorrow || (bond?.id ? (st.positions || []).find(p => p.side === 'borrow' && p.bond?.id === bond.id) : null);
+    const lendPos = matchedLend || (bond?.id ? (st.positions || []).find(p => p.side === 'lend' && p.bond?.id === bond.id) : null);
+    const isMyLoan = !!(bond.borrowedByMe || bond.mine || borrowPos);
+    hit = { pos: lendPos || borrowPos, borrowPos, lendPos, bond, kind: lendPos?.kind === 'shares' ? 'shares' : 'unit', mine: isMyLoan || !!lendPos, borrowedByMe: isMyLoan, note: lookup.note };
   } else if (matchedPos) {
-    hit = { pos: matchedPos, bond: matchedPos.bond, kind: matchedPos.side === 'borrow' ? 'unit' : matchedPos.kind, mine: true };
+    hit = { pos: matchedPos, borrowPos: matchedBorrow, lendPos: matchedLend, bond: matchedPos.bond, kind: matchedPos.side === 'borrow' ? 'unit' : matchedPos.kind, mine: true, borrowedByMe: !!matchedBorrow || !!matchedPos.borrowedByMe };
   }
 
   if (!hit || !hit.bond) {
@@ -70,12 +80,19 @@ export default function BondPage({ st, id }) {
 }
 
 function Terms({ st, hit }) {
-  const [fund, setFund] = useState(false);
-  const { ask, pos, bond } = hit;
+  const [modal, setModal] = useState(null);
+  const { ask, pos, borrowPos, lendPos, bond } = hit;
   const market = bond.market || 'SigUSD', h = st.height, oraclePrice = st.oracle.price;
   const mk = useMarketCurves(st, market, 125);
   const info = ask ? askInfo(ask, st) : null;
   const isOrder = ask?.kind === 'order';
+  const isMyAsk = !!ask?.owner;
+  const isMyLoan = !!(hit.borrowedByMe || bond?.borrowedByMe || bond?.mine || borrowPos);
+  const buyback = !!ask && !isOrder && !isMyAsk && isMyLoan;
+  const holdsUnit = !!(borrowPos?.holdsUnit || borrowPos?.actions?.extinguish?.enabled || (lendPos && lendPos.kind === 'unit'));
+  const canUnfrac = !ask && !!(lendPos && lendPos.kind === 'shares' && (lendPos.status === 'live' || lendPos.status === 'maturedUnpaid') && lendPos.actions?.claim?.enabled);
+  const canExtinguish = !ask && isMyLoan && bond.state === 'live' && holdsUnit;
+  const canRepay = !ask && isMyLoan && bond.state === 'live' && (borrowPos?.actions?.repay ? !!borrowPos.actions.repay.enabled : bond.maturity > h + 1);
   const frac = ask?.kind === 'shares' ? ask.units / SHARES : pos?.kind === 'shares' ? pos.units / SHARES : 1;
   const face = (bond.repayment || 0) * frac;
   const D = isOrder
@@ -86,7 +103,7 @@ function Terms({ st, hit }) {
     : null;
   const lp = bond.rule === 'oracle' && bond.repayment ? liquidationPrice(bond.collateral, bond.repayment, market, bond.ratio) : null;
   const bidAtD = d => lineAt(mk.bidLine, d);
-  const x = pos && pos.side === 'lend' ? positionPnl(pos, st) : null;
+  const x = lendPos ? positionPnl(lendPos, st) : (pos && pos.side === 'lend' ? positionPnl(pos, st) : null);
 
   const { matches } = useMatches(st, ask && info?.usable ? ask.id : null);
   const fillsCount = matches?.offers?.length || 0;
@@ -108,7 +125,7 @@ function Terms({ st, hit }) {
   return <>
     <Hero mark={<HoloMark size={72} verified={checks.every(c => c[1])}><BondMark kind={kindMark} size={72} bond={bond} order={isOrder ? ask : null} units={ask?.units ?? pos?.units} oracle={oraclePrice} /></HoloMark>}
       title={title} sub={market} id={bond.id} stats={facts.stats}
-      tags={<>{ask && <Tag tone={info.ok ? 'bid' : 'warn'}>{ask.pending ? 'Pending' : info.ok ? 'Tradable' : info.reason}</Tag>}{ask && <Tag tone="line">{pricingName(ask)}</Tag>}{!ask && bond.state && bond.state !== 'live' && <Tag tone={bond.state === 'repaid' ? 'bid' : 'warn'}>{bond.state}</Tag>}{hit.mine && <Tag tone="ask">Yours</Tag>}</>}>
+      tags={<>{ask && <Tag tone={info.ok ? 'bid' : 'warn'}>{ask.pending ? 'Pending' : info.ok ? 'Tradable' : info.reason}</Tag>}{ask && <Tag tone="line">{pricingName(ask)}</Tag>}{!ask && bond.state && bond.state !== 'live' && <Tag tone={bond.state === 'repaid' ? 'bid' : 'warn'}>{bond.state}</Tag>}{isMyLoan && !isOrder && <Tag tone={ask ? 'bid' : 'ask'}>Your loan</Tag>}{(isMyAsk || (!ask && !isMyLoan && hit.mine)) && <Tag tone="ask">Yours</Tag>}</>}>
       <Lifecycle bond={bond} ask={ask} isOrder={isOrder} done={facts.done} D={D} />
     </Hero>
     <div className={`${s.studio} ${s.asset}`}>
@@ -142,17 +159,23 @@ function Terms({ st, hit }) {
         </Section>}
       </div>
       <div className={s.studioSide}>
-        <Ticket market={market} title={ask ? (isOrder ? 'Fund this loan' : 'Buy') : pos ? 'Your position' : 'Bond terms'}
-          hero={ask ? amt(info.q?.cost, market) : face > 0 ? amt(face, market) : '—'} unit={market} heroSub={ask ? (isOrder && ask.pricing === 'window' ? 'At its best maturity' : 'Price now') : pos?.side === 'borrow' ? 'You owe at maturity' : 'Repays at maturity'}
+        <Ticket market={market} title={ask ? (isOrder ? 'Fund this loan' : buyback ? 'Buy back your bond' : 'Buy') : isMyLoan ? 'Your loan' : pos ? 'Your position' : 'Bond terms'}
+          hero={ask ? amt(info.q?.cost, market) : face > 0 ? amt(face, market) : '—'} unit={market} heroSub={ask ? (isOrder && ask.pricing === 'window' ? 'At its best maturity' : 'Price now') : isMyLoan ? 'You owe at maturity' : 'Repays at maturity'}
           cells={[
-            x ? ['P&L', signed(x.pnl, v => amt(v, market)), x.pnl == null ? 'unpriced' : signed(x.pnlPct, v => `${num(v, 2)}%`), tone(x.pnl)] : ['APR', ask ? pct(info.q?.yield) : D > 0 ? pct(bidAtD(D)) : '—', ask ? 'to maturity' : 'market bid', 'bid'],
+            x ? ['P&L', signed(x.pnl, v => amt(v, market)), x.pnl == null ? 'unpriced' : signed(x.pnlPct, v => `${num(x.pnlPct, 2)}%`), tone(x.pnl)] : ['APR', ask ? pct(info.q?.yield) : D > 0 ? pct(bidAtD(D)) : '—', ask ? 'to maturity' : 'market bid', 'bid'],
             x ? ['Entry APR', pct(x.entry), x.paid != null && x.face > 0 ? `paid ${num((x.paid / x.face) * 100, 2)}% of face` : null] : ['Price', ask && info.q ? `${num(info.q.pct, 2)}%` : '—', 'of face'],
             ['Face', face > 0 ? amt(face, market) : '—', market],
             ['Left', D > 0 ? days(D) : isOrder ? 'window' : 'matured', D > 0 ? `${num(D, 0, 0)} blocks` : null],
           ]}
-          action={ask && !hit.mine ? <Button variant="bid" size="lg" disabled={!info.usable} onClick={() => setFund(true)} style={{ width: '100%' }}>{info.usable ? (isOrder ? 'Fund' : 'Buy') : info.reason}</Button>
-            : pos && pos.side === 'lend' && pos.status === 'live' ? <div className={s.row}><Link className={`${s.btn} ${s.btn_primary}`} style={{ flex: 1 }} to={`${ROOT}/create?type=sell&id=${pos.id}`}>Sell</Link>{pos.kind === 'unit' && <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/create?type=shares&id=${pos.id}`}>Split</Link>}</div>
-              : <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/portfolio`}>Open portfolio</Link>}>
+          action={ask && !isMyAsk ? <Button variant="bid" size="lg" disabled={!info.usable} onClick={() => setModal('fund')} style={{ width: '100%' }}>{info.usable ? (isOrder ? 'Fund' : buyback ? 'Buy back' : 'Buy') : info.reason}</Button>
+            : canExtinguish ? <div className={s.row}><Button variant="bid" size="lg" style={{ flex: 1 }} onClick={() => setModal('extinguish')}>Extinguish</Button>{canRepay && <Button variant="ghost" size="lg" onClick={() => setModal('repay')}>Repay</Button>}</div>
+              : canUnfrac ? <div className={s.row}><Button variant="bid" size="lg" style={{ flex: 1 }} onClick={() => setModal('unfrac')}>Un-fractionalize</Button>{canRepay && <Button variant="ghost" size="lg" onClick={() => setModal('repay')}>Repay</Button>}</div>
+                : !ask && isMyLoan && bond.state === 'live' ? <div className={s.row}><Button variant="primary" size="lg" style={{ flex: 1 }} disabled={!canRepay} onClick={() => setModal('repay')}>Repay</Button>{bond.rule === 'oracle' && <Button variant="ghost" size="lg" disabled={bond.maturity <= h + 1} onClick={() => setModal('add')}>Add collateral</Button>}</div>
+                  : lendPos && lendPos.status === 'live' ? <div className={s.row}><Link className={`${s.btn} ${s.btn_primary}`} style={{ flex: 1 }} to={`${ROOT}/create?type=sell&id=${lendPos.id}`}>Sell</Link>{lendPos.kind === 'unit' && <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/create?type=shares&id=${lendPos.id}`}>Split</Link>}</div>
+                    : <Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/portfolio`}>Open portfolio</Link>}>
+          {buyback && <Callout tone="bid" icon="bolt">{ask.kind === 'shares' ? 'Shares of a bond you borrowed for. Holding all 100 shares lets you recover the bond unit and extinguish.' : 'This listing sells your own loan. Buy it back to extinguish the bond and unlock your collateral without repaying full face value.'}</Callout>}
+          {canExtinguish && <Callout tone="bid" icon="bolt">You hold the circulating bond unit for this loan. Extinguish it directly to burn all 3 units and unlock your collateral plus the fee reserve.</Callout>}
+          {canUnfrac && <Callout tone="bid" icon="bolt">You hold all remaining shares of this vault. Un-fractionalize to recover the underlying bond unit{isMyLoan ? ', then extinguish the bond to unlock your collateral' : ''}.</Callout>}
           {fillsCount > 0 && <Callout tone="bid" icon="bolt">{fillsCount} offer{fillsCount > 1 ? 's' : ''} would take this now.</Callout>}
           <Zcs1Badge checks={checks} />
           <KV rows={[
@@ -166,7 +189,11 @@ function Terms({ st, hit }) {
         </Ticket>
       </div>
     </div>
-    {fund && <FundAsk ask={ask} st={st} onClose={() => setFund(false)} />}
+    {modal === 'fund' && <FundAsk ask={ask} st={st} onClose={() => setModal(null)} />}
+    {modal === 'extinguish' && <Extinguish bond={bond} st={st} onClose={() => setModal(null)} />}
+    {modal === 'unfrac' && lendPos && <Claim pos={lendPos} st={st} onClose={() => setModal(null)} />}
+    {modal === 'repay' && <Repay pos={borrowPos || { bond }} st={st} onClose={() => setModal(null)} />}
+    {modal === 'add' && <AddCollateral pos={borrowPos || { bond }} st={st} onClose={() => setModal(null)} />}
   </>;
 }
 

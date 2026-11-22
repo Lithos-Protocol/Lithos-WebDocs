@@ -278,16 +278,17 @@ function CurveView({ rb, asks, offers, st, T, upto, setT, fills, showFills, show
       onPoint: p => onAsk(p.id),
       points: (rb.dots || []).filter(q => !windowIds.has(q.id)).map(q => {
         const active = q.ok !== false || !!st.oracle.refreshPending;
+        const buyback = !!q.borrowedByMe && q.kind !== 'order' && askById.get(q.id)?.kind !== 'order';
         return {
           id: q.id,
           x: q.d / DAY,
           y: q.yield / 100,
-          r: q.id === selId ? 6 : 3.8,
-          color: q.id === selId ? 'var(--zc-paper)' : ASK,
-          stroke: q.id === selId ? ASK : undefined,
+          r: q.id === selId ? 6 : buyback ? 4.8 : 3.8,
+          color: q.id === selId ? 'var(--zc-paper)' : buyback ? BID : ASK,
+          stroke: q.id === selId ? ASK : buyback ? 'var(--zc-paper)' : undefined,
           hollow: !active && q.id !== selId,
-          opacity: !active ? 0.6 : 0.85,
-          title: `${pct(q.yield)} · ${days(q.d)} · click to open`,
+          opacity: !active ? 0.6 : 0.9,
+          title: `${pct(q.yield)} · ${days(q.d)}${buyback ? ' · Your loan (buy back to extinguish)' : ''} · click to open`,
         };
       }),
     });
@@ -360,10 +361,11 @@ function Book({ book, market, upto, sel, onAsk, onBid }) {
   const max = Math.max(1, ...book.asks.map(r => r.size), ...book.bids.map(r => r.size));
   const row = (r, side, onClick) => {
     const on = sel?.id === r.id, active = isBookRowActive(r);
+    const buyback = side === 'ask' && r.borrowedByMe && r.kind !== 'order';
     return <button key={r.id} className={`${s.bookRow} ${side === 'ask' ? s.bookRowAsk : s.bookRowBid} ${active ? '' : s.bookRowPaused} ${on ? s.sel : ''}`} onClick={() => onClick(r)} aria-pressed={on}
-      title={(!active && r.reason) || (side === 'ask' ? `${KIND[r.kind] || 'Listing'} · ${pct(r.y)} · ${days(r.d)} · click to open` : `Lend offer · ${days(r.range[0])}–${days(r.range[1])} · click to open`)}>
+      title={(!active && r.reason) || (side === 'ask' ? `${KIND[r.kind] || 'Listing'}${buyback ? ' · Your loan (buy back to extinguish)' : ''} · ${pct(r.y)} · ${days(r.d)} · click to open` : `Lend offer · ${days(r.range[0])}–${days(r.range[1])} · click to open`)}>
       <i style={{ width: `${Math.max(3, (r.size / max) * 100)}%` }} />
-      <span>{pct(r.y)}</span><span>{compact(r.size)}</span><span className={s.dim}>{side === 'ask' ? (r.window ? `≤${bookDur(r.d)}` : bookDur(r.d)) : upto ? `${bookDur(r.range[0])}–${bookDur(r.range[1])}` : `≤${bookDur(r.range[1])}`}</span>
+      <span>{buyback && <b className={s.bid} style={{ marginRight: 4 }} title="Your loan">●</b>}{pct(r.y)}</span><span>{compact(r.size)}</span><span className={s.dim}>{side === 'ask' ? (r.window ? `≤${bookDur(r.d)}` : bookDur(r.d)) : upto ? `${bookDur(r.range[0])}–${bookDur(r.range[1])}` : `≤${bookDur(r.range[1])}`}</span>
     </button>;
   };
   return <div className={s.book}>
@@ -402,15 +404,16 @@ function Orders({ tab, setTab, sort, setSort, asksRes, offersRes, st, sel, follo
       {tab === 'asks' ? <table className={s.table}><thead><tr><th>Listing</th><th className={s.r}>APR now</th><th><Label tip={ASK_CURVE_HELP}>Curve</Label></th><th className={`${s.r} ${s.colOpt}`}><Label tip="Price per 100 of face: 97 means you pay 97 now for 100 at maturity.">Price</Label></th><th className={s.r}>Size</th><th className={s.r}>{unit() === 'blocks' ? 'Matures · blk' : 'Matures'}</th><th><Label tip="Oracle-counted cover against the full repayment. The tick marks the liquidation ratio; amber marks a guard.">Cover</Label></th><th /></tr></thead><tbody>
         {asks.map(a => {
           const x = askInfo(a, st);
+          const buyback = !!a.borrowedByMe && a.kind !== 'order' && !a.owner;
           return <tr key={a.id} className={`${x.usable ? '' : s.rowPaused} ${sel?.id === a.id ? s.sel : ''}`} onClick={() => onAsk(a.id)}>
-            <td><div className={s.typeCell}><BondMark kind={a.kind} size={28} bond={x.bond} order={a.kind === 'order' ? a : null} units={a.units} oracle={st.oracle.price} /><span>{KIND[a.kind]} <span className={`${s.mono} ${s.dim}`}>{a.id.slice(0, 6)}</span><small>{pricingName(a)}{a.pending ? ' · pending' : ''}</small></span></div></td>
+            <td><div className={s.typeCell}><BondMark kind={a.kind} size={28} bond={x.bond} order={a.kind === 'order' ? a : null} units={a.units} oracle={st.oracle.price} /><span>{KIND[a.kind]} <span className={`${s.mono} ${s.dim}`}>{a.id.slice(0, 6)}</span>{buyback && <> <Tag tone="bid">Your loan</Tag></>}<small>{pricingName(a)}{a.pending ? ' · pending' : ''}</small></span></div></td>
             <td className={`${s.r} ${s.mono} ${s.bid}`}>{pct(x.q?.yield)}{a.pricing === 'window' && <small className={s.dim}> max</small>}</td>
             <td><AskSpark ask={a} h={st.height} w={56} /></td>
             <td className={`${s.r} ${s.mono} ${s.colOpt}`}>{x.q ? num(x.q.pct, 2) : '—'}</td>
             <td className={`${s.r} ${s.mono}`}>{x.q ? amt(x.q.cost, a.market) : '—'}</td>
             <td className={`${s.r} ${s.mono}`}>{a.pricing === 'window' && a.window ? `${bookDur(a.window.min)}–${bookDur(a.window.max)}` : a.mode === 'term' ? <><span className={s.dur} title={durBoth(x.q?.d || a.duration)}>{bookDur(x.q?.d || a.duration)}</span> from fill</> : x.q ? <><When h={st.height + x.q.d} /> <span className={s.dim}>· {bookDur(x.q.d)}</span></> : '—'}</td>
             <td><Cover value={x.cov} ratio={x.bond?.ratio} guard={x.guard?.ratio} compact /></td>
-            <td className={s.r}>{a.owner ? <Tag tone="ask">Yours</Tag> : x.usable ? <Button size="sm" variant="ghost" onClick={e => { e.stopPropagation(); onFund(a); }}>{a.kind === 'order' ? 'Fund' : 'Buy'}</Button> : <Tag tone="warn">{x.reason}</Tag>}</td>
+            <td className={s.r}>{a.owner ? <Tag tone="ask">Yours</Tag> : x.usable ? <Button size="sm" variant={buyback ? 'bid' : 'ghost'} onClick={e => { e.stopPropagation(); onFund(a); }}>{a.kind === 'order' ? 'Fund' : buyback ? 'Buy back' : 'Buy'}</Button> : <Tag tone="warn">{x.reason}</Tag>}</td>
           </tr>;
         })}
       </tbody></table> : <table className={s.table}><thead><tr><th>Offer</th><th className={s.r}><Label tip="The floor under the whole curve. Indexers rank offers by it.">Min APR</Label></th><th>Curve</th><th className={s.r}>Capital</th><th className={s.r}>{unit() === 'blocks' ? 'Maturities · blk' : 'Maturities'}</th><th className={s.r}>Floor</th><th /></tr></thead><tbody>

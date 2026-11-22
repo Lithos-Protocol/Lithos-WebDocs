@@ -43,6 +43,7 @@ export default function Search({ st, q }) {
       sub: short(h.id),
       status: h.status,
       yieldBps: h.yieldBps,
+      borrowedByMe: !!h.borrowedByMe,
     })),
     ...ownHits,
   ];
@@ -56,7 +57,7 @@ export default function Search({ st, q }) {
       {results.map(r => <Link key={`${r.type}-${r.id}`} to={HIT_DEST(r)} className={s.pos} style={{ gridTemplateColumns: 'minmax(0,1fr) auto auto' }}>
         <span className={s.posName}>
           {r.type === 'offer' ? <OfferMark size={32} market={r.market || 'SigUSD'} /> : <BondMark kind={r.type === 'order' ? 'order' : r.type === 'shares' ? 'shares' : 'unit'} size={32} />}
-          <span><strong>{r.title}</strong><small>{r.sub}</small></span>
+          <span><strong>{r.title}{r.borrowedByMe && !r.mine && <> <Tag tone="bid">Your loan</Tag></>}</strong><small>{r.sub}</small></span>
         </span>
         {r.mine ? <Tag tone="ask">Yours</Tag>
           : r.yieldBps != null ? <Tag tone={r.status && r.status !== 'ok' ? 'warn' : 'bid'}>{r.type === 'offer' ? `≥ ${pct(r.yieldBps)} APR` : `${pct(r.yieldBps)} APR`}</Tag>

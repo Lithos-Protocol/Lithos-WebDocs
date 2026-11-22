@@ -24,7 +24,7 @@ has two SigmaFi sections:
 
 | Section | Paths | Covers |
 |---|---|---|
-| **SigmaFi ZC Standard** | `/sigmafi/zc/` | Live book reads, rate curves, matching, simulations, fill history, wallet history, and all 18 ZC write actions (with `/check` previews) |
+| **SigmaFi ZC Standard** | `/sigmafi/zc/` | Live book reads, rate curves, matching, simulations, fill history, wallet history, and all 19 ZC write actions (with `/check` previews) |
 | **SigmaFi First Generation** | `/sigmafi/old/` | Legacy first-generation bond reads and wallet actions |
 
 :::note First-generation routes moved in 1.0.9
@@ -55,6 +55,32 @@ locked inside the bond (and later inside its `BondVault` settlement box), and **
 to the lender (or straight into a share mint request). Whoever holds the circulating unit — or the shares
 minted against it — owns the claim on settlement.
 
+### Closing a loan early (**Extinguish**)
+
+A live `Bond` supports five spend paths: **Repay**, **Recollateralize**, **Liquidate**, **EIP-39 Refresh**,
+and **Extinguish**.
+
+If a borrower buys back (or otherwise holds) the circulating bond unit for their own loan, they can
+**extinguish** the bond directly (`POST /sigmafi/zc/bonds/{assetId}/extinguish` + `/check`, or the
+**Extinguish** button in **Portfolio** and on the bond's terms page):
+
+- **Direct 3-unit burn:** Spends the live bond together with the borrower's circulating unit (and an
+  authorizing input at the borrower's script, which the unit box itself satisfies when held at that address)
+  and burns all 3 units of the bond asset directly on the bond — skipping `BondVault` entirely.
+- **Valid at any height:** Works before, at, or after maturity (even if the bond is currently liquidatable,
+  though it races any competing liquidation transaction). No oracle read and no full face-value repayment
+  are required.
+- **Full release:** Returns the locked collateral ERG, collateral tokens, and the lender's liquidation fee
+  reserve straight back to the borrower's wallet (less the miner fee).
+- **Spotting your own debt on the market:** Market reads (`asks`, `orderbook`, `curves`, `auctions`,
+  `search`, `lookup`, `portfolio`) expose a `borrowedByMe` flag whenever a listed bond unit, share lot, or
+  sale-auction lot backs a live bond this wallet borrowed for. In the web panel these listings are marked
+  **Your loan** with a **Buy back** action.
+  - Buying from a `PricedAsk` requires the live bond as a data input, so buyback and extinguish run as two
+    transactions: buy the unit first, then extinguish from **Portfolio** or the bond page.
+  - If the bond was split into fractional shares, acquiring all 100 shares lets you **Un-fractionalize**
+    (final-claim before pull) to recover the bond unit and then extinguish.
+
 ## Web panel flows
 
 Open **Extensions > SigmaFi** in the navbar. The top bar switches between the **SigUSD** and **ERG**
@@ -63,9 +89,9 @@ quick lookup (`/`) and the **Create** menu:
 
 | View | What it does |
 |---|---|
-| **Market** | Interactive rate curve (bid envelope from standing lend offers vs ask dots/line), order book, fill history chart, and sidebar order ticket with quote, APR path, and oracle price-shock simulator |
+| **Market** | Interactive rate curve (bid envelope from standing lend offers vs ask dots/line), order book, fill history chart, and sidebar order ticket with quote, APR path, oracle price-shock simulator, and **Your loan** buyback tags |
 | **Auctions** | Open collateral **Lot Auctions** and **Dutch Auction Vaults** (floor and excess auctions) with live falling prices and direct buy previews |
-| **Portfolio** | Your active borrowing positions (repay, recollateralize), lending positions (bonds, shares, wraps, claimable settlements), open orders/offers/asks/lots/requests (cancel), cost basis, P&L, and wallet activity |
+| **Portfolio** | Your active borrowing positions (repay, recollateralize, extinguish), lending positions (bonds, shares, wraps, claimable settlements, un-fractionalize), open orders/offers/asks/lots/requests (cancel), cost basis, P&L, and wallet activity |
 | **Search** | Look up any bond asset, share token, wrap receipt, offer, or box id, with on-chain origin verification and settlement history |
 
 Every write action in the panel runs through a `/check` preview first — showing exact ERG/token deltas,
@@ -88,8 +114,10 @@ Splitting a bond unit mints `N` circulating shares (`100,000,000` by default) to
 `N + 1` reserve shares alongside the bond unit in a vault:
 
 - **`FractionalVault`:** Once the underlying bond settles into a `BondVault`, anyone can **pull** the
-  settlement into the vault (burning all 3 bond units). Share holders then **claim** pro-rata ERG and
-  tokens in kind by burning their shares.
+  settlement into the vault (burning all 3 bond units; `FractionalVault` and `DutchAuctionVault` both pin
+  `BondVault`'s exact script hash on `PULL` so an un-settled bond cannot mimic a settlement). Share holders
+  then **claim** pro-rata ERG and tokens in kind by burning their shares. Holding all outstanding shares
+  before settlement also allows a final claim (**Un-fractionalize**) to recover the live bond unit.
 - **`DutchAuctionVault` (Selective recovery):** When a liquidated bond's settlement is pulled into a
   Dutch vault, any thin collateral item below the vault's in-kind threshold triggers an automatic falling-price
   auction:

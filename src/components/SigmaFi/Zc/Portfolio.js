@@ -6,7 +6,7 @@ import { askInfo, offerInfo } from './market';
 import { DAY, coverage, liquidationPrice, lotPrice } from './math';
 import { BondMark, Button, Coin, Cover, Empty, Label, Seg, Tag, Tip, Token, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, compact, blocksShort } from './format';
-import { AddCollateral, Callout, Cancel, Claim, Repay, Wrap, WriteConfirm } from './modals';
+import { AddCollateral, Callout, Cancel, Claim, Extinguish, Repay, Wrap, WriteConfirm } from './modals';
 import { AskSpark, OfferMark, pricingName, Spark } from './bits';
 import { positionPnl, offerPnl, signed, tone, fracOf, PNL_HELP } from './pnl';
 import { ROOT } from './Shell';
@@ -184,10 +184,12 @@ export default function Portfolio({ st }) {
     {tab === 'lend' && (lend.length ? <div className={s.posList}>{lend.map(p => {
       const b = p.bond, frac = fracOf(p), [label, t] = STATUS[p.status] || [p.status, null];
       const cov = coverOf(p), x = pnls.get(p.id);
-      const canClaim = p.actions?.claim?.enabled || p.status === 'repaid' || p.status === 'claimable' || p.status === 'liquidated';
+      const canUnfrac = p.kind === 'shares' && (p.status === 'live' || p.status === 'maturedUnpaid') && !!p.actions?.claim?.enabled;
+      const canClaim = !canUnfrac && (p.actions?.claim?.enabled || p.status === 'repaid' || p.status === 'claimable' || p.status === 'liquidated');
       const canPull = p.actions?.pull?.enabled || p.status === 'pullNeeded';
       const canLiquidate = p.actions?.liquidate?.enabled || p.status === 'maturedUnpaid' || p.status === 'matured';
-      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind={p.kind} size={34} bond={b} units={p.units} oracle={oracle} />} title={p.kind === 'shares' ? `${num(frac * 100, 2, 0)} shares · ${b.market}` : `${b.market} bond`} sub={`${short(b.id)}${b.vault ? ` · ${b.vault}` : ''}`}
+      const canExtinguish = p.actions?.extinguish?.enabled || (p.borrowedByMe && p.kind === 'unit' && (p.status === 'live' || p.status === 'maturedUnpaid'));
+      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind={p.kind} size={34} bond={b} units={p.units} oracle={oracle} />} title={<>{p.kind === 'shares' ? `${num(frac * 100, 2, 0)} shares · ${b.market}` : `${b.market} bond`}{p.borrowedByMe && <> <Tag tone="ask">Your loan</Tag></>}</>} sub={`${short(b.id)}${b.vault ? ` · ${b.vault}` : ''}`}
         stats={[
           ['Repays', x.face > 0 ? `${amt(x.face, b.market)} ${b.market}` : '—', null, x.paid != null ? `paid ${amt(x.paid, b.market)} · ${pct(x.entry)} entry` : 'cost unpriced'],
           ['Matures', b.maturity ? dateAt(b.maturity) : '—', null, b.maturity > h ? `${days(b.maturity - h)} left` : 'matured'],
@@ -196,6 +198,8 @@ export default function Portfolio({ st }) {
           ['Status', label, t],
         ]}
         actions={<>
+          {canExtinguish && <Button size="sm" variant="bid" onClick={() => setModal({ type: 'extinguish', b })}>Extinguish</Button>}
+          {canUnfrac && <Button size="sm" variant="ghost" onClick={() => setModal({ type: 'claim', p })} title="Burn all 100 shares to recover the underlying bond unit">Un-fractionalize</Button>}
           {p.status === 'live' && <><Link className={`${s.btn} ${s.btn_ghost} ${s.btnSm}`} to={`${ROOT}/create?type=sell&id=${p.id}`}>Sell</Link>{p.kind === 'unit' && <Link className={`${s.btn} ${s.btn_quiet} ${s.btnSm}`} to={`${ROOT}/create?type=shares&id=${p.id}`}>Split</Link>}</>}
           {canPull && p.vaultId && <Button size="sm" variant="primary" onClick={() => setModal({ type: 'pull', p })}>Pull</Button>}
           {canClaim && <Button size="sm" variant="bid" onClick={() => setModal({ type: 'claim', p })}>Claim</Button>}
@@ -207,14 +211,20 @@ export default function Portfolio({ st }) {
     {tab === 'borrow' && (borrow.length ? <div className={s.posList}>{borrow.map(p => {
       const b = p.bond, cov = coverOf(p);
       const lp = b.rule === 'oracle' ? liquidationPrice(b.collateral, b.repayment, b.market, b.ratio) : null;
-      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind="unit" size={34} bond={b} oracle={oracle} />} title={`${b.market} loan`} sub={`${short(b.id)}${(b.collateral.tokens || []).length ? ` · ${b.collateral.tokens.map(tokenTitle).join(', ')}` : ''}`}
+      const canExtinguish = !!(p.actions?.extinguish?.enabled || p.holdsUnit);
+      const canRepay = p.actions?.repay ? !!p.actions.repay.enabled : b.maturity > h + 1;
+      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind="unit" size={34} bond={b} oracle={oracle} />} title={<>{b.market} loan{canExtinguish && <> <Tag tone="bid">Unit in wallet</Tag></>}</>} sub={`${short(b.id)}${(b.collateral.tokens || []).length ? ` · ${b.collateral.tokens.map(tokenTitle).join(', ')}` : ''}`}
         stats={[
           ['You owe', `${amt(b.repayment, b.market)} ${b.market}`, 'ask', `borrowed ${amt(b.principal, b.market)}`],
           ['Due', b.maturity > h ? dateAt(b.maturity) : 'Now', b.maturity - h < 2160 ? 'warn' : null, b.maturity > h ? `${days(b.maturity - h)} left` : null],
           ['Health', <Health value={health(b, oracle)} />, null, cov == null ? null : `${Math.round(cov)}% cover · ${b.ratio}% ratio`],
           ['Liquidates', lp?.price ? `ERG ${lp.dir === 'below' ? '<' : '>'} $${num(lp.price, 3)}` : b.rule === 'oracle' ? 'Not on price' : 'At maturity', null, lp?.price && oracle > 0 ? `${num(Math.abs(oracle / lp.price - 1) * 100, 1)}% away` : null],
         ]}
-        actions={<><Button size="sm" variant="primary" onClick={() => setModal({ type: 'repay', p })}>Repay</Button>{b.rule === 'oracle' && <Button size="sm" variant="ghost" onClick={() => setModal({ type: 'add', p })}>Add collateral</Button>}</>} />;
+        actions={<>
+          {canExtinguish && <Button size="sm" variant="bid" onClick={() => setModal({ type: 'extinguish', b })}>Extinguish</Button>}
+          <Button size="sm" variant="primary" disabled={!canRepay} title={!canRepay ? (p.actions?.repay?.reason || 'The bond has reached maturity') : undefined} onClick={() => setModal({ type: 'repay', p })}>Repay</Button>
+          {b.rule === 'oracle' && <Button size="sm" variant="ghost" disabled={b.maturity <= h + 1} onClick={() => setModal({ type: 'add', p })}>Add collateral</Button>}
+        </>} />;
     })}</div> : <Empty icon="wallet" title="No loans"><Link to={`${ROOT}/create?type=borrow`} className={`${s.btn} ${s.btn_ghost}`}>Borrow</Link></Empty>)}
 
     {tab === 'open' && (open.length ? <div className={s.posList}>{open.map(x => {
@@ -255,6 +265,7 @@ export default function Portfolio({ st }) {
       : <Empty icon="clock" title="Nothing yet">{st.activityStatus === 'not-configured' ? 'Wallet history is off until sigmafi.zc.fillsFromHeight is configured on the Lithos Client.' : 'Actions you take appear in this list.'}</Empty>)}
 
     {modal?.type === 'repay' && <Repay pos={modal.p} st={st} onClose={close} />}
+    {modal?.type === 'extinguish' && <Extinguish bond={modal.b} st={st} onClose={close} />}
     {modal?.type === 'add' && <AddCollateral pos={modal.p} st={st} onClose={close} />}
     {modal?.type === 'claim' && <Claim pos={modal.p} st={st} onClose={close} />}
     {modal?.type === 'cancel' && <Cancel id={modal.id} onClose={close} />}

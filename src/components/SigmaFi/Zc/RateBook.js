@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from '@docusaurus/Link';
 import Chart, { niceDomain } from './Chart';
 import { useAsks, useCurves, useFills, useLookup, useOffers, useOrderbook } from './store';
-import { askInfo, bandFor, bestAskAt, isBookRowActive, isBookRowRefreshingOnly, isOracleRefreshingOnly, offerInfo, visibleWindows, windowYieldAtPoint } from './market';
+import { askInfo, bandFor, bestWindowAskAt, fixedAskDots, isBookRowActive, isBookRowRefreshingOnly, isOracleRefreshingOnly, nearestAskDot, offerInfo, visibleWindows, windowAskLine, windowYieldAtPoint, withSameMaturitySpread } from './market';
 import { DAY, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, offerYieldAt, curveAt, lineAt } from './math';
 import { BondMark, Button, Check, Coin, Cover, Icon, Seg, Tag, Tip, Empty, Label, When } from './ui';
 import { pct, bp, amt, compact, days, ago, dateAt, num, axisDays, blocksShort, unit, durBoth } from './format';
@@ -31,7 +31,7 @@ const EMPTY_CURVES = {
   searched: { bids: 0, bidTotal: 0, asks: 0, askTotal: 0 },
 };
 
-const EMPTY_BOOK = { asks: [], bids: [], bestAsk: null, bestBid: null, spread: null, band: null, lo: MIN_MATURITY, hi: 262800, range: true };
+const EMPTY_BOOK = { asks: [], bids: [], bestAsk: null, bestBid: null, spread: null, spreadD: null, spreadBid: null, spreadAsk: null, anchorBlocks: null, anchorBid: null, sameMaturity: true, band: null, lo: MIN_MATURITY, hi: 262800, range: true };
 
 export default function RateBook({ st, modeSwitch }) {
   const market = st.market;
@@ -71,18 +71,19 @@ export default function RateBook({ st, modeSwitch }) {
 
   const { curves } = useCurves(st, market, qf);
   const rb = curves || EMPTY_CURVES;
+  const hasWindows = visibleWindows(rb).length > 0;
 
   const obRange = useMemo(() => (upto ? { to: T } : { around: T, band: W }), [upto, T, W]);
   const { book: rawBook } = useOrderbook(st, market, qf, obRange);
   const book = useMemo(() => {
-    const base = rawBook || { ...EMPTY_BOOK, band: upto ? null : W };
+    const base = rawBook ? withSameMaturitySpread(rawBook, rb.bidLine, T) : { ...EMPTY_BOOK, band: upto ? null : W };
     if (!(matchable && refreshing)) return base;
     return {
       ...base,
       asks: base.asks.filter(r => r.ok || isBookRowRefreshingOnly(r)),
       bids: base.bids.filter(r => r.ok || isBookRowRefreshingOnly(r)),
     };
-  }, [rawBook, upto, W, matchable, refreshing]);
+  }, [rawBook, rb.bidLine, T, upto, W, matchable, refreshing]);
 
   const tableFrom = follow ? (upto ? MIN_MATURITY : Math.max(1, T - W)) : undefined;
   const tableTo = follow ? (upto ? T : T + W) : undefined;
@@ -149,15 +150,16 @@ export default function RateBook({ st, modeSwitch }) {
           <Seg size="sm" label="Chart" value={view} onChange={setView} options={[['curve', 'Yield curve'], ['history', 'Fills']]} />
         </div>
         {view === 'curve'
-          ? <CurveView rb={rb} asks={asksRes.items} offers={offersRes.items} st={st} T={T} upto={upto} setT={setT} fills={fills} showFills={showFills} showOffers={showOffers} onAsk={pickAsk} selId={sel?.type === 'ask' ? sel.id : null} />
+          ? <CurveView rb={rb} asks={asksRes.items} offers={offersRes.items} st={st} T={T} upto={upto} setT={setT} fills={fills} showFills={showFills} showOffers={showOffers} onAsk={pickAsk} selId={sel?.type === 'ask' ? sel.id : null}
+              spread={book.spread != null ? { gap: book.spread, d: book.spreadD, bid: book.spreadBid, ask: book.spreadAsk } : null} />
           : <HistoryView fills={fills} fillsStatus={fillsStatus} st={st} inSel={inSel} where={where} />}
         <div className={s.chartFoot}>
           {view === 'curve' ? <div className={s.legend}>
-            <span><i style={{ background: BID }} />Best bid</span><span><i style={{ background: ASK }} />Best ask</span><span><i className={s.dot} style={{ background: ASK }} />Asks · click to open</span>
+            <span><i style={{ background: BID }} />Best bid</span>{hasWindows && <span><i style={{ background: ASK }} />Window asks</span>}<span><i className={s.dot} style={{ background: ASK }} />Asks · click to open</span>
             <Check checked={showFills} onChange={setShowFills}>Fills · 10d</Check>
             <Check checked={showOffers} onChange={setShowOffers}>Every bid curve</Check>
           </div> : <div className={s.legend}><span><i className={s.dot} style={{ background: BID }} />New loans</span><span><i className={s.dot} style={{ background: ASK }} />Resale</span><span><i style={{ background: 'var(--zc-paper)' }} />{where} average</span></div>}
-          <Tip text="The curves read the best bids by minimum APR and the best asks by APR now. Click the chart to move the maturity; +/− zoom, drag to pan when zoomed."><span>Curves from {rb.searched.bids} of {rb.searched.bidTotal} bids · {rb.searched.asks} of {rb.searched.askTotal} asks</span></Tip>
+          <Tip text="The bid curve is the lowest APR any lend offer accepts at each maturity. An ask with a fixed maturity is a dot; only window orders, which a lender can fill at many maturities, draw an ask curve. Spreads compare a bid and an ask at the same maturity. Click the chart to move the maturity; +/− zoom, drag to pan when zoomed."><span>Curves from {rb.searched.bids} of {rb.searched.bidTotal} bids · {rb.searched.asks} of {rb.searched.askTotal} asks</span></Tip>
         </div>
       </section>
 
@@ -198,33 +200,21 @@ export default function RateBook({ st, modeSwitch }) {
   </>;
 }
 
-function CurveView({ rb, asks, offers, st, T, upto, setT, fills, showFills, showOffers, onAsk, selId }) {
+function CurveView({ rb, asks, offers, st, T, upto, setT, fills, showFills, showOffers, onAsk, selId, spread }) {
   const maxD = (rb.domain?.[1] || 262800) / DAY;
   const toPts = line => (line || []).map(p => ({ x: p.d / DAY, y: p.y == null ? null : p.y / 100 }));
   const askById = useMemo(() => new Map((asks || []).map(a => [a.id, a])), [asks]);
   const windows = useMemo(() => visibleWindows(rb), [rb]);
-  const windowIds = useMemo(() => new Set(windows.map(w => w.id)), [windows]);
-  const nonWinAskLine = useMemo(() => (rb.askLine || []).filter(p => !windowIds.has(p.id)), [rb.askLine, windowIds]);
+  // Fixed-maturity asks (orders, resale units, shares) are single points: drawn as dots, never joined into a line.
+  const fixedDots = useMemo(() => fixedAskDots(rb), [rb]);
   const layers = useMemo(() => {
     const bid = toPts(rb.bidLine);
-    const ask = windows.length
-      ? (() => {
-          const xs = new Set(nonWinAskLine.map(p => p.d));
-          for (const w of windows) {
-            xs.add(w.window.min);
-            xs.add(w.window.max);
-            for (const p of w.points || []) if (p.d >= w.window.min && p.d <= w.window.max) xs.add(p.d);
-            for (let i = 1; i < 24; i++) xs.add(Math.round(w.window.min + ((w.window.max - w.window.min) * i) / 24));
-            if (w.window.min > 1) xs.add(w.window.min - 1);
-            xs.add(w.window.max + 1);
-          }
-          return [...xs].sort((a, b) => a - b).map(d => {
-            const v = bestAskAt(rb, d, askById, st.height);
-            return { x: d / DAY, y: v == null ? null : v / 100 };
-          });
-        })()
-      : toPts(nonWinAskLine);
-    const askOnBid = (rb.bidLine || []).map(p => ({ x: p.d / DAY, y: (() => { const v = bestAskAt(rb, p.d, askById, st.height); return v == null ? null : v / 100; })() }));
+    // The solid ask curve covers window orders only.
+    const ask = toPts(windowAskLine(rb, askById, st.height));
+    const askOnBid = (rb.bidLine || []).map(p => {
+      const v = bestWindowAskAt(rb, p.d, askById, st.height);
+      return { x: p.d / DAY, y: v == null ? null : v / 100 };
+    });
     const W = bandFor(T);
     const out = [
       upto ? { type: 'band', x0: 0, x1: T / DAY, color: 'var(--zc-ask)', opacity: 0.045, key: 'band' } : { type: 'band', x0: (T - W) / DAY, x1: (T + W) / DAY, color: 'var(--zc-ask)', opacity: 0.06, key: 'band' },
@@ -272,11 +262,17 @@ function CurveView({ rb, asks, offers, st, T, upto, setT, fills, showFills, show
     }
     out.push({ type: 'line', key: 'bidLine', points: bid, color: BID, width: 2.4 });
     out.push({ type: 'line', key: 'askLine', points: ask, color: ASK, width: 2.4 });
+    // The order book's spread, drawn where it is read: bid over ask at the one maturity d*.
+    if (spread?.gap != null && spread.d != null && spread.bid != null && spread.ask != null) {
+      const x = spread.d / DAY, tone = spread.gap <= 0 ? 'var(--zc-warn)' : 'var(--zc-paper)';
+      out.push({ type: 'line', key: 'spread', points: [{ x, y: spread.ask / 100 }, { x, y: spread.bid / 100 }], color: tone, width: 1.2, dash: '3 3', opacity: 0.7 });
+      out.push({ type: 'dots', key: 'spreadEnds', points: [{ x, y: spread.ask / 100, r: 2.6, color: tone, opacity: 0.85 }, { x, y: spread.bid / 100, r: 2.6, color: tone, opacity: 0.85 }] });
+    }
     out.push({
       type: 'dots',
       key: 'asks',
       onPoint: p => onAsk(p.id),
-      points: (rb.dots || []).filter(q => !windowIds.has(q.id)).map(q => {
+      points: fixedDots.map(q => {
         const active = q.ok !== false || !!st.oracle.refreshPending;
         const buyback = !!q.borrowedByMe && q.kind !== 'order' && askById.get(q.id)?.kind !== 'order';
         return {
@@ -294,24 +290,30 @@ function CurveView({ rb, asks, offers, st, T, upto, setT, fills, showFills, show
     });
     out.push({ type: 'vline', key: 'T', x: T / DAY, color: 'var(--zc-ask)', dash: '2 4', opacity: 0.8, label: upto ? `≤ ${days(T)}` : days(T) });
     return out;
-  }, [rb, askById, windows, nonWinAskLine, windowIds, offers, T, upto, showFills, showOffers, fills, selId, st.unit, st.height, st.oracle.refreshPending, onAsk]);
+  }, [rb, askById, windows, fixedDots, offers, T, upto, showFills, showOffers, fills, selId, spread?.gap, spread?.d, spread?.bid, spread?.ask, st.unit, st.height, st.oracle.refreshPending, onAsk]);
 
   const winYs = windows.flatMap(w =>
     Array.from({ length: 13 }, (_, i) => windowYieldAtPoint(w, w.window.min + ((w.window.max - w.window.min) * i) / 12, askById, st.height)),
   );
   const ys = [
     ...(rb.bidLine || []).map(p => p.y),
-    ...(rb.dots || []).filter(q => !windowIds.has(q.id)).map(q => q.yield),
+    ...fixedDots.map(q => q.yield),
     ...winYs,
     ...(showFills ? fills.map(x => x.yield) : []),
   ].filter(v => v != null).map(v => v / 100);
   const yd = niceDomain(ys, 0.1, true);
+  // Within this many blocks of a fixed ask, the readout snaps to that ask's exact maturity.
+  const snap = Math.max(DAY / 2, (maxD * DAY) / 200);
   const hover = xv => {
-    const d = Math.round(xv * DAY);
-    const bid = lineAt(rb.bidLine, d), ask = bestAskAt(rb, d, askById, st.height);
+    const dot = nearestAskDot(fixedDots, xv * DAY, snap);
+    const d = dot ? dot.d : Math.round(xv * DAY);
+    const bid = lineAt(rb.bidLine, d);
+    const win = bestWindowAskAt(rb, d, askById, st.height);
+    // Between dots there is no ask to read; on a dot, the best of it and any window covering that maturity.
+    const ask = dot ? Math.max(dot.yield, win ?? -Infinity) : win;
     return {
       marks: [{ y: bid == null ? null : bid / 100, color: BID }, { y: ask == null ? null : ask / 100, color: ASK }],
-      body: <><header>{days(d)} to maturity <span className={s.dim}>· {dateAt(st.height + d)}</span></header><div><span>Best bid</span><b className={s.bid}>{pct(bid)}</b></div><div><span>Best ask</span><b className={s.ask}>{pct(ask)}</b></div><div><span>Spread</span><b>{bid != null && ask != null ? bp(bid - ask) : '—'}</b></div></>,
+      body: <><header>{days(d)} to maturity <span className={s.dim}>· {dateAt(st.height + d)}</span></header><div><span>Best bid</span><b className={s.bid}>{pct(bid)}</b></div><div><span>{dot ? 'Ask' : 'Best ask'}</span><b className={s.ask}>{pct(ask)}</b></div><div><span>Spread</span><b className={bid != null && ask != null && bid - ask <= 0 ? s.warn : ''}>{bid != null && ask != null ? bp(bid - ask) : '—'}</b></div></>,
     };
   };
   const empty = !rb.dots?.length && !rb.bidLine?.some(p => p.y != null) && !windows.length;
@@ -357,21 +359,40 @@ function HistoryView({ fills, fillsStatus, st, inSel, where }) {
 /* Book cells are narrow: in blocks mode drop the unit (the header carries it) and shorten to k. */
 const bookDur = d => { if (unit() !== 'blocks') return days(d); const b = Math.round(d); return b < 1000 ? num(b, 0, 0) : `${num(b / 1000, b < 1e5 ? 1 : 0, 0)}k`; };
 
+/* An ask against the best bid at its own maturity: "+153 bp below bid (9.53%)" or "Crosses bid by 30 bp (bid 8.20%)". */
+const vsBidText = r => (r.vsBid == null ? 'No bid at this maturity'
+  : r.vsBid > 0 ? `${bp(r.vsBid)} below bid (${pct(r.bidAtD)})`
+    : r.vsBid === 0 ? `Meets bid (${pct(r.bidAtD)})`
+      : `Crosses bid by ${Math.round(-r.vsBid)} bp (bid ${pct(r.bidAtD)})`);
+
+/* Bid APR in the ladder: the offer at the chosen maturity when Around; across the slice when Up to. */
+const bidApr = (r, upto) => {
+  if (!upto || r.yMin == null || r.yMax == null || Math.round(r.yMin) === Math.round(r.yMax)) return pct(r.y);
+  return `${num(r.yMin / 100, 2)}–${pct(r.yMax)}`;
+};
+
 function Book({ book, market, upto, sel, onAsk, onBid }) {
   const max = Math.max(1, ...book.asks.map(r => r.size), ...book.bids.map(r => r.size));
   const row = (r, side, onClick) => {
     const on = sel?.id === r.id, active = isBookRowActive(r);
     const buyback = side === 'ask' && r.borrowedByMe && r.kind !== 'order';
-    return <button key={r.id} className={`${s.bookRow} ${side === 'ask' ? s.bookRowAsk : s.bookRowBid} ${active ? '' : s.bookRowPaused} ${on ? s.sel : ''}`} onClick={() => onClick(r)} aria-pressed={on}
-      title={(!active && r.reason) || (side === 'ask' ? `${KIND[r.kind] || 'Listing'}${buyback ? ' · Your loan (buy back to extinguish)' : ''} · ${pct(r.y)} · ${days(r.d)} · click to open` : `Lend offer · ${days(r.range[0])}–${days(r.range[1])} · click to open`)}>
+    const crosses = side === 'ask' && r.vsBid != null && r.vsBid <= 0;
+    const title = (!active && r.reason) || (side === 'ask'
+      ? `${KIND[r.kind] || 'Listing'}${buyback ? ' · Your loan (buy back to extinguish)' : ''} · ${pct(r.y)} · ${days(r.d)} · ${vsBidText(r)} · click to open`
+      : `Lend offer · ${days(r.range[0])}–${days(r.range[1])}${upto && r.yMin !== r.yMax ? ` · ${pct(r.yMin)} to ${pct(r.yMax)} across the range, ${pct(r.y)} at ${days(Math.min(r.range[1], Math.max(r.range[0], book.anchorBlocks ?? r.range[1])))}` : ''} · click to open`);
+    return <button key={r.id} className={`${s.bookRow} ${side === 'ask' ? s.bookRowAsk : s.bookRowBid} ${active ? '' : s.bookRowPaused} ${on ? s.sel : ''}`} onClick={() => onClick(r)} aria-pressed={on} title={title}>
       <i style={{ width: `${Math.max(3, (r.size / max) * 100)}%` }} />
-      <span>{buyback && <b className={s.bid} style={{ marginRight: 4 }} title="Your loan">●</b>}{pct(r.y)}</span><span>{compact(r.size)}</span><span className={s.dim}>{side === 'ask' ? (r.window ? `≤${bookDur(r.d)}` : bookDur(r.d)) : upto ? `${bookDur(r.range[0])}–${bookDur(r.range[1])}` : `≤${bookDur(r.range[1])}`}</span>
+      <span>{buyback && <b className={s.bid} style={{ marginRight: 4 }} title="Your loan">●</b>}{crosses && <b className={s.bookCross} title={vsBidText(r)} aria-label="Crosses the bid curve">●</b>}{side === 'ask' ? pct(r.y) : bidApr(r, upto)}</span><span>{compact(r.size)}</span><span className={s.dim}>{side === 'ask' ? (r.window ? `≤${bookDur(r.d)}` : bookDur(r.d)) : upto ? `${bookDur(r.range[0])}–${bookDur(r.range[1])}` : `≤${bookDur(r.range[1])}`}</span>
     </button>;
   };
+  const crossed = book.spread != null && book.spread <= 0;
+  const midTitle = book.spread != null
+    ? `Bid ${pct(book.spreadBid)} − ask ${pct(book.spreadAsk)} at ${days(book.spreadD)}: the tightest gap between the bid curve and an ask at the same maturity in this range.${crossed ? ' An ask pays at least what bids require there, so it can fill.' : ''}`
+    : book.asks.length && book.bids.length ? 'No ask shares a maturity with a bid in this range, so there is no spread to read.' : undefined;
   return <div className={s.book}>
     <div className={s.bookHead}><span>APR</span><span>Size {market}</span><span>{unit() === 'blocks' ? 'Maturity · blk' : 'Maturity'}</span></div>
     <div className={`${s.bookSide} ${s.bookSideAsks}`}>{book.asks.length ? [...book.asks].reverse().map(r => row(r, 'ask', onAsk)) : <div className={s.bookEmpty}>No asks {upto ? 'in this range' : 'near this maturity'}</div>}</div>
-    <div className={s.bookMid}><span><small>Spread </small><strong className={book.spread != null && book.spread <= 0 ? s.warn : ''}>{book.spread == null ? '—' : bp(book.spread)}</strong></span><small>{book.asks.filter(isBookRowActive).length} asks · {book.bids.filter(isBookRowActive).length} bids</small></div>
+    <div className={s.bookMid} title={midTitle}><span><small>Spread </small><strong className={crossed ? s.warn : ''}>{book.spread == null ? '—' : bp(book.spread)}</strong>{book.spread != null && book.spreadD != null && <small className={s.bookMidAt}>@{bookDur(book.spreadD)}{crossed && <b className={s.warn}> · crossed</b>}</small>}</span><small>{book.asks.filter(isBookRowActive).length} asks · {book.bids.filter(isBookRowActive).length} bids</small></div>
     <div className={s.bookSide}>{book.bids.length ? book.bids.map(r => row(r, 'bid', onBid)) : <div className={s.bookEmpty}>No bids cover {upto ? 'this range' : 'this maturity'}</div>}</div>
     <div className={s.bookFoot}><span>APR ↑ · price ↓</span><Tip text="Bars show each order’s own size against the largest on its side, not cumulative depth. One bid’s capital can compete at many maturities. Click a row to open it in the sidebar." /></div>
   </div>;

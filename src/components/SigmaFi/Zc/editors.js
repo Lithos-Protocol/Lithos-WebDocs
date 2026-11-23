@@ -6,6 +6,7 @@ import React, { useMemo, useState } from 'react';
 import Chart, { niceDomain } from './Chart';
 import { DAY, YEAR, MAX_POINTS, shapeCurve, moveCurve, resample, fitTo, curveAt, lineAt, priceForYield } from './math';
 import { Icon, Seg, Tip } from './ui';
+import { nearestAskDot } from './market';
 import { amtU, pct, num, days, when, axisDays, axisFromNow, unit as durUnit } from './format';
 import {
   pricePct,
@@ -147,7 +148,10 @@ export function CurveEditor({
   const hover = xv => {
     const d = Math.round(xv * DAY), mine = curveAt(points, d);
     const eff = mine == null ? null : side === 'offer' ? Math.max(floor ?? 0, mine) : Math.min(cap ?? Infinity, mine);
-    const mb = market?.bidLine ? lineAt(market.bidLine, d) : null, mbf = feeBidLine?.length ? lineAt(feeBidLine, d) : null, ma = market?.askLine ? lineAt(market.askLine, d) : null;
+    const mb = market?.bidLine ? lineAt(market.bidLine, d) : null, mbf = feeBidLine?.length ? lineAt(feeBidLine, d) : null;
+    // A window order covering this maturity, or a fixed ask within half a day of it: never a rate between asks.
+    const near = nearestAskDot(market?.dots, d, DAY / 2), mw = market?.askLine ? lineAt(market.askLine, d) : null;
+    const ma = near ? Math.max(near.yield, mw ?? -Infinity) : mw;
     const fmtSide = bps => {
       if (bps == null) return '—';
       if (view === 'abs' && asset) return `${amtU(priceForYield(refF, bps, d), asset)} · ${pct(bps)}`;
@@ -171,7 +175,7 @@ export function CurveEditor({
           )}
           {mb != null && <div><span>Best bid</span><b className={s.bid}>{fmtSide(mb)}</b></div>}
           {mbf != null && <div><span>Bid after fee</span><b className={s.bid}>{fmtSide(mbf)}</b></div>}
-          {ma != null && <div><span>Best ask</span><b className={s.ask}>{fmtSide(ma)}</b></div>}
+          {ma != null && <div><span>{near && near.d !== d ? `Ask at ${days(near.d)}` : 'Best ask'}</span><b className={s.ask}>{fmtSide(ma)}</b></div>}
         </>
       ),
     };
@@ -181,7 +185,8 @@ export function CurveEditor({
   const move = k => set(moveCurve(points, k, step), sel);
   const count = k => set(resample(points.length ? points : shapeCurve('flat', 800, 2, lo, hi), Math.min(MAX_POINTS, Math.max(2, k))));
   const hasBids = !!market?.bidLine?.some(p => p.y != null);
-  const hasAsks = !!market?.askLine?.some(p => p.y != null);
+  const askFit = market?.askFit || market?.askLine;
+  const hasAsks = !!askFit?.some(p => p.y != null);
   const fit = (line, off) => {
     const f = fitTo(line || [], Math.max(2, n), lo, hi, off);
     if (!f) return;
@@ -228,9 +233,9 @@ export function CurveEditor({
       {market && <div className={s.presetGroup}><span>Market</span>
         {side === 'offer' ? <>
           <button className={s.preset} disabled={!hasBids} onClick={() => fit(market.bidLine, 0)} title={hasBids ? 'Match the best bid: wait in line with other lenders' : 'No open bids to match'}>Join bids</button>
-          <button className={s.preset} disabled={!hasAsks} onClick={() => fit(market.askLine, -1)} title={hasAsks ? 'Require what borrowers already pay: fills the asks on the line now' : 'No open asks at this cover floor'}>Hit asks</button>
+          <button className={s.preset} disabled={!hasAsks} onClick={() => fit(askFit, -1)} title={hasAsks ? 'Require what borrowers already pay: fills the asks on the line now' : 'No open asks at this cover floor'}>Hit asks</button>
         </> : <>
-          <button className={s.preset} disabled={!hasAsks} onClick={() => fit(market.askLine, 0)} title={hasAsks ? 'Match the best ask' : 'No open asks at this cover'}>Join asks</button>
+          <button className={s.preset} disabled={!hasAsks} onClick={() => fit(askFit, 0)} title={hasAsks ? 'Match the best ask' : 'No open asks at this cover'}>Join asks</button>
           <button className={s.preset} disabled={!hasBids} onClick={() => fit(feeBidLine?.length ? feeBidLine : market.bidLine, 1)} title={hasBids ? (feeBidLine?.length ? `Pay what lenders require after the ~${num(feeErg, 3, 0)} ERG batcher fee: fills now` : 'Pay what lenders already require: fills now') : 'No open bids eligible for this order'}>Hit bids{feeBidLine?.length ? ' (w/ fee)' : ''}</button>
         </>}
       </div>}
@@ -256,7 +261,8 @@ export function CurveEditor({
       <span><i style={{ background: color }} />{side === 'offer' ? 'Your offer' : 'Your curve'}</span>
       {market?.bidLine && <span><i style={{ background: BID }} />Best bid</span>}
       {feeBidLine?.length > 0 && side === 'window' && <span><i style={{ background: 'none', borderTop: `2px dashed ${BID}`, height: 0, borderRadius: 0 }} />Bid after ~{num(feeErg, 3, 0)} ERG fee</span>}
-      {market?.askLine && <span><i style={{ background: ASK }} />Best ask</span>}
+      {market?.askLine?.some(p => p.y != null) && <span><i style={{ background: ASK }} />Window asks</span>}
+      {market?.dots?.length > 0 && <span><i className={s.dot} style={{ background: ASK }} />Asks</span>}
     </div>
     <div className={s.pointTable}>{points.map((p, i) => <div key={i} className={`${s.pointCell} ${sel === i ? s.on : ''}`} onClick={() => setSel(i)}>
       <b>{i + 1}</b>

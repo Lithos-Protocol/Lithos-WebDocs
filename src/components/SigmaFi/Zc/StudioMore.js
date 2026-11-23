@@ -18,6 +18,7 @@ import { pct, amt, amtU, days, dateAt, num, short, when, whenFull, durAlt, axisF
 import { Callout, Cancel, Hero, LotItems, TokenDot, Wrap, WriteConfirm } from './modals';
 import { Checks, FixedChart, Section, Ticket, TokenPicker, useMarketCurves } from './Studio';
 import { ROOT, useNav, useOutside } from './Shell';
+import { bestAskNear } from './market';
 import s from './zc.module.css';
 
 const posLabel = p => `${p.kind === 'shares' ? `${num((p.units / SHARES) * 100, 2, 0)} shares` : 'Bond unit'} · ${p.bond.market} · ${short(p.bond.id)}`;
@@ -121,6 +122,8 @@ function SellForm({ st, pos, list, setPid, match }) {
   });
   const eligibleBidLine = b.rule === 'oracle' ? (bidCover < compareCover ? (bidCurves?.bidLine || []) : mk.bidLine) : [];
   const D0 = Math.max(1, b.maturity - h);
+  // Asks on the same maturity as this bond (a window covering it, or a fixed ask within half a day), not a rate read between asks.
+  const askAtD0 = bestAskNear(mk.rb, D0, null, h, DAY / 2)?.y ?? null;
   const [pricing, setPricing] = useState('yield');
   const [share, setShare] = useState(null);
   const [tpState, setTp] = useState(null);
@@ -270,7 +273,7 @@ function SellForm({ st, pos, list, setPid, match }) {
         {pricing === 'yield' ? <>
           <div className={s.row}>
             <Button size="sm" variant="ghost" onClick={() => setTp({ ...tp, y0: Math.ceil((sellBidBtnBps ?? tp.y0) + (sellUseFee ? 1 : 0)), y1: Math.ceil((sellBidBtnBps ?? tp.y1) + (sellUseFee ? 1 : 0)) })} title={sellUseFee ? `Raw best bid is ${pct(rawBidD0)}; ${pct(feeBidD0)} accounts for the ~${num(sellOfferFee, 3, 0)} ERG offer batcher fee` : undefined}>Best bid {pct(sellBidBtnBps)}{sellUseFee ? ' (w/ fee)' : ''} · sells now</Button>
-            <Button size="sm" variant="ghost" onClick={() => { const a = lineAt(mk.askLine, D0); if (a != null) setTp({ ...tp, y0: Math.round(a), y1: Math.round(a) }); }}>Best ask {pct(lineAt(mk.askLine, D0))}</Button>
+            <Button size="sm" variant="ghost" disabled={askAtD0 == null} onClick={() => { if (askAtD0 != null) setTp({ ...tp, y0: Math.round(askAtD0), y1: Math.round(askAtD0) }); }} title={askAtD0 == null ? 'No other ask at this maturity' : 'Match the best ask at this bond’s maturity'}>Best ask {pct(askAtD0)}</Button>
           </div>
           <div className={s.fields}>
             <Field label="Price floor" hint="Never sells under this"><NumIn value={floorP} onChange={setFloorP} suffix={market} placeholder="none" /></Field>
@@ -298,7 +301,7 @@ function SellForm({ st, pos, list, setPid, match }) {
         </> : <>
           <div className={s.row}>
             <Button size="sm" variant="ghost" disabled={sellBidBtnBps == null} onClick={() => setFixedFromYield(sellUseFee ? sellBidBtnBps + 1 : sellBidBtnBps)} title={sellUseFee ? `Raw best bid is ${pct(rawBidD0)}; ${pct(feeBidD0)} accounts for the ~${num(sellOfferFee, 3, 0)} ERG offer batcher fee` : undefined}>Best bid {pct(sellBidBtnBps)}{sellUseFee ? ' (w/ fee)' : ''} · sells now</Button>
-            <Button size="sm" variant="ghost" disabled={lineAt(mk.askLine, D0) == null} onClick={() => setFixedFromYield(lineAt(mk.askLine, D0))}>Best ask {pct(lineAt(mk.askLine, D0))}</Button>
+            <Button size="sm" variant="ghost" disabled={askAtD0 == null} onClick={() => setFixedFromYield(askAtD0)} title={askAtD0 == null ? 'No other ask at this maturity' : 'Match the best ask at this bond’s maturity'}>Best ask {pct(askAtD0)}</Button>
           </div>
           <div className={s.fields}>
             <Field label="Price" hint={pricePct ? `${amtU((face * pricePct) / 100, market)} for ${amtU(face, market)} face` : 'Percent of face'}><NumIn value={pricePct} onChange={setPricePct} suffix="% of face" placeholder="98.50" /></Field>

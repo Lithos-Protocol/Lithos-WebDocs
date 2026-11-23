@@ -536,25 +536,41 @@ export function adaptOrderbook(raw, market, band = null, isRange = true) {
       ok: r.ok !== false,
       borrowedByMe: !!r.borrowedByMe,
       reason: reasonText(r.reason, r.ok === false ? 'paused' : 'ok'),
+      // Best bid at this ask's own maturity (a window order's tightest one), and bid − ask there: ≤ 0 crosses.
+      bidAtD: r.bidAtBps ?? null,
+      vsBid: r.spreadBps ?? null,
     }))
     // UI Book reverses `asks` so the highest-APR ask sits right above the spread.
     .sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
   const bids = (raw.bids || [])
     .map(r => ({
       id: r.boxId,
+      // The offer's APR at the anchor maturity, and its lowest and highest across the slice.
       y: r.bps,
+      yMin: r.minBps ?? r.bps,
+      yMax: r.maxBps ?? r.bps,
       size: fromMarket(r.size, market) ?? 0,
       range: r.range || [raw.range?.from ?? DAY, raw.range?.to ?? 262800],
       ok: r.ok !== false,
       reason: reasonText(r.reason, r.ok === false ? 'paused' : 'ok'),
     }))
     .sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+  // `spreadBlocks` marks a client that reads bid and ask at the same maturity. An older client's
+  // `spreadBps` subtracts the lowest bid from the highest ask across the slice, which can sit at two
+  // different maturities, so it is dropped rather than shown as a spread.
+  const sameMaturity = raw.spreadBlocks !== undefined;
   return {
     asks,
     bids,
     bestAsk: raw.bestAskBps ?? null,
     bestBid: raw.bestBidBps ?? null,
-    spread: raw.spreadBps ?? null,
+    spread: sameMaturity ? (raw.spreadBps ?? null) : null,
+    spreadD: raw.spreadBlocks ?? null,
+    spreadBid: raw.spreadBidBps ?? null,
+    spreadAsk: raw.spreadAskBps ?? null,
+    anchorBlocks: raw.anchorBlocks ?? null,
+    anchorBid: raw.anchorBidBps ?? null,
+    sameMaturity,
     lo: raw.range?.from ?? DAY,
     hi: raw.range?.to ?? 262800,
     band,

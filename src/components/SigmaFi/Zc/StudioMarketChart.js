@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from '@docusaurus/Link';
 import Chart, { niceDomain } from './Chart';
 import { useAsks, useCurves, useFills, useOffers } from './store';
-import { askInfo, bestAskAt, combinedAskLine, visibleWindows, windowYieldAtPoint } from './market';
+import { askInfo, bestAskNear, bestWindowAskAt, fixedAskDots, nearestAskDot, visibleWindows, windowAskLine, windowYieldAtPoint } from './market';
 import { DAY, MIN_COVER, YEAR, curveAt, lineAt, offerYieldAt, priceForYield, yieldForPrice } from './math';
 import { Check, Icon, Seg, Tag, Tip } from './ui';
 import { amt, amtU, axisDays, bp, compact, dateAt, days, durBoth, num, pct, short, when, whenFull } from './format';
@@ -482,7 +482,8 @@ export function FullYieldCurveView({
     const curBidBps = curD > 0 ? lineAt(effectiveBidLine, curD) : null;
     const curFeeBidBps = showFeeBid && curD > 0 ? lineAt(feeBidLine, curD) : null;
     const curReqBidBps = curFeeBidBps ?? curBidBps;
-    const curAskBps = curD > 0 ? bestAskAt(rb, curD, askById, h) : null;
+    // A competing ask at this maturity: a window covering it, or a fixed ask maturing within half a day.
+    const curAskBps = curD > 0 ? (bestAskNear(rb, curD, askById, h, DAY / 2)?.y ?? null) : null;
 
     // Evaluate the order/sale's own pricing path both before AND after expiry so the slider dot follows it seamlessly.
     const curOrderY = !atMaturity && curQ?.price != null && curD > 0
@@ -581,21 +582,22 @@ export function FullYieldCurveView({
       });
     }
 
-    // 2. Market bid & ask lines (identical semantics to RateBook.js CurveView)
+    // 2. Market bid & ask lines (identical semantics to RateBook.js CurveView): the solid ask line is window
+    //    orders only; fixed-maturity asks are the dots in step 8, never joined into a line.
     const bidPts = (effectiveBidLine || []).map(p => {
       const y = toMetric(p.y, p.d, metric, refF);
       pushY(y);
       return { x: p.d / DAY, y };
     });
 
-    const askPts = combinedAskLine(rb, askById, h).map(p => {
+    const askPts = windowAskLine(rb, askById, h).map(p => {
       const y = toMetric(p.y, p.d, metric, refF);
       pushY(y);
       return { x: p.d / DAY, y };
     });
 
     const askOnBid = (effectiveBidLine || []).map(p => {
-      const v = bestAskAt(rb, p.d, askById, h);
+      const v = bestWindowAskAt(rb, p.d, askById, h);
       return { x: p.d / DAY, y: toMetric(v, p.d, metric, refF) };
     });
 
@@ -757,7 +759,8 @@ export function FullYieldCurveView({
 
       // Fill overlap highlight between user's curve and the opposing market curve inside [lo, hi]
       const oppPts = myPts.map(p => {
-        const oppBps = isOffer ? bestAskAt(rb, p.d, askById, h) : lineAt(matchBidLine, p.d);
+        // Against window asks only: fixed asks this offer would buy are the highlighted dots.
+        const oppBps = isOffer ? bestWindowAskAt(rb, p.d, askById, h) : lineAt(matchBidLine, p.d);
         return { x: p.x, y: toMetric(oppBps, p.d, metric, refF) };
       });
       const myCross = isOffer
@@ -895,10 +898,13 @@ export function FullYieldCurveView({
 
   // Interactive hover across the full yield curve
   const hover = xv => {
-    const d = Math.max(1, Math.round(xv * DAY));
+    // Near a fixed ask, read everything at that ask's own maturity; between asks there is no ask to read.
+    const dot = nearestAskDot(fixedAskDots(rb), xv * DAY, Math.max(DAY / 2, (maxD * DAY) / 200));
+    const d = dot ? dot.d : Math.max(1, Math.round(xv * DAY));
     const bid = lineAt(effectiveBidLine, d);
     const feeBid = showFeeBid ? lineAt(feeBidLine, d) : null;
-    const ask = bestAskAt(rb, d, askById, h);
+    const win = bestWindowAskAt(rb, d, askById, h);
+    const ask = dot ? Math.max(dot.yield, win ?? -Infinity) : win;
     const marks = [
       { y: toMetric(bid, d, metric, refF), color: BID },
       ...(feeBid != null ? [{ y: toMetric(feeBid, d, metric, refF), color: BID }] : []),
@@ -1219,7 +1225,7 @@ export function FullYieldCurveView({
           </span>
           <span><i style={{ background: BID }} />Best bid</span>
           {showFeeBid && <span><i style={{ background: 'none', borderTop: `2px dashed ${BID}`, height: 0, borderRadius: 0 }} />Bid after ~{num(feeMeta.feeErg, 3, 0)} ERG fee</span>}
-          <span><i style={{ background: ASK }} />Best ask</span>
+          {windows.length > 0 && <span><i style={{ background: ASK }} />Window asks</span>}
           <span><i className={s.dot} style={{ background: ASK }} />Asks · click to inspect</span>
           {showSlider && maturing && <span><i style={{ background: 'none', borderTop: `2px dashed ${WARN}`, height: 0, borderRadius: 0 }} />After expiry</span>}
           {showSlider && maturing && <span><i className={s.dot} style={{ background: WARN }} />Expiry</span>}

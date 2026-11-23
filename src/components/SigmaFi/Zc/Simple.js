@@ -4,7 +4,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import Link from '@docusaurus/Link';
 import * as api from './api';
 import { useAsks, useCurves, useFills, useOffers, useOrderbook, useSimulate } from './store';
-import { bestAskAt, isOracleRefreshingOnly } from './market';
+import { bandFor, bestAskNear, bestWindowAskAt, fixedAskDots, isOracleRefreshingOnly, nearestAskDot, windowAskLine } from './market';
 import {
   buildOfferBody,
   buildOrderBody,
@@ -364,24 +364,36 @@ export default function Simple({ st, modeSwitch, onAdvanced }) {
 }
 
 function RatesNow({ rb, askById, h, tenor, onTenor, cover }) {
-  const rows = TERMS.map(d => ({ d, bid: lineAt(rb.bidLine, d * DAY), ask: bestAskAt(rb, d * DAY, askById, h) }));
+  const dots = useMemo(() => fixedAskDots(rb), [rb]);
+  // A row's ask is the best real ask maturing near that maturity (the rate book's "Around" band), never a
+  // rate read off a line drawn between two asks.
+  const rows = TERMS.map(d => ({ d, bid: lineAt(rb.bidLine, d * DAY), ask: bestAskNear(rb, d * DAY, askById, h, bandFor(d * DAY)) }));
   const layers = useMemo(() => {
     const xs = Array.from({ length: 60 }, (_, i) => (i + 1) * 6);
     return [
       { type: 'band', key: 't', x0: 0, x1: tenor, color: 'var(--zc-ask)', opacity: 0.05 },
       { type: 'line', key: 'b', color: 'var(--zc-bid)', width: 2.2, points: xs.map(x => ({ x, y: (v => (v == null ? null : v / 100))(lineAt(rb.bidLine, x * DAY)) })) },
-      { type: 'line', key: 'a', color: 'var(--zc-ask)', width: 2.2, points: xs.map(x => ({ x, y: (v => (v == null ? null : v / 100))(bestAskAt(rb, x * DAY, askById, h)) })) },
+      // Only window orders, which fill at many maturities, make an ask curve; a fixed-maturity ask is a dot.
+      { type: 'line', key: 'a', color: 'var(--zc-ask)', width: 2.2, points: windowAskLine(rb, askById, h).map(p => ({ x: p.d / DAY, y: p.y == null ? null : p.y / 100 })) },
+      { type: 'dots', key: 'ad', points: dots.map(q => ({ x: q.d / DAY, y: q.yield / 100, r: 3.2, color: 'var(--zc-ask)', opacity: 0.85, title: `${pct(q.yield)} · ${days(q.d)}` })) },
     ];
-  }, [rb, askById, h, tenor]);
+  }, [rb, dots, askById, h, tenor]);
   const yd = niceDomain(layers.slice(1).flatMap(L => L.points.map(p => p.y)), 0.15, true);
+  const snap = Math.max(DAY / 2, (365 * DAY) / 200);
+  const hover = xv => {
+    const dot = nearestAskDot(dots, xv * DAY, snap);
+    const d = dot ? dot.d : Math.round(xv * DAY);
+    const b = lineAt(rb.bidLine, d), w = bestWindowAskAt(rb, d, askById, h);
+    const a = dot ? Math.max(dot.yield, w ?? -Infinity) : w;
+    return { marks: [{ y: b == null ? null : b / 100, color: 'var(--zc-bid)' }, { y: a == null ? null : a / 100, color: 'var(--zc-ask)' }], body: <><header>{days(d)} to maturity</header><div><span>Lenders earn</span><b className={s.ask}>{pct(a)}</b></div><div><span>Borrowers pay</span><b className={s.bid}>{pct(b)}</b></div></> };
+  };
   return <section className={s.simpleBlock} aria-label="Rates by maturity">
-    <div className={s.simpleBlockHead}><div><span className={s.eyebrow}>Rates now · cover ≥ {cover}%</span><h2>APR by maturity</h2></div><div className={s.legend}><span><i style={{ background: 'var(--zc-ask)' }} />Lenders earn</span><span><i style={{ background: 'var(--zc-bid)' }} />Borrowers pay</span></div></div>
+    <div className={s.simpleBlockHead}><div><span className={s.eyebrow}>Rates now · cover ≥ {cover}%</span><h2>APR by maturity</h2></div><div className={s.legend}><span><i className={s.dot} style={{ background: 'var(--zc-ask)' }} />Lenders earn</span><span><i style={{ background: 'var(--zc-bid)' }} />Borrowers pay</span></div></div>
     <div className={s.simpleRates}>
-      <Chart height={180} zoom={false} label="Best bid and ask by maturity" x={{ domain: [0, 365], format: axisDays, ticks: [0, 90, 180, 270, 365] }} y={{ domain: yd, format: v => `${num(v, 0, 0)}%` }} layers={layers} margin={{ l: 36 }}
-        hover={xv => { const d = Math.round(xv * DAY), b = lineAt(rb.bidLine, d), a = bestAskAt(rb, d, askById, h); return { marks: [{ y: b == null ? null : b / 100, color: 'var(--zc-bid)' }, { y: a == null ? null : a / 100, color: 'var(--zc-ask)' }], body: <><header>{days(d)} to maturity</header><div><span>Lenders earn</span><b className={s.ask}>{pct(a)}</b></div><div><span>Borrowers pay</span><b className={s.bid}>{pct(b)}</b></div></> }; }} />
+      <Chart height={180} zoom={false} label="Best bid and ask by maturity" x={{ domain: [0, 365], format: axisDays, ticks: [0, 90, 180, 270, 365] }} y={{ domain: yd, format: v => `${num(v, 0, 0)}%` }} layers={layers} margin={{ l: 36 }} hover={hover} />
       <div className={s.simpleRateTable}>
         <header><span>Maturity</span><span>Lenders earn</span><span>Borrowers pay</span></header>
-        {rows.map(r => { const pick = () => onTenor(r.d); return <div key={r.d} className={r.d === tenor ? s.on : ''} aria-pressed={r.d === tenor} role="button" tabIndex={0} onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }} title={`${num(r.d * DAY, 0, 0)} blocks · click to use`}><span>{days(r.d * DAY)}</span><span className={s.ask}>{pct(r.ask)}</span><span className={s.bid}>{pct(r.bid)}</span></div>; })}
+        {rows.map(r => { const pick = () => onTenor(r.d); const askNote = r.ask == null ? `no ask near ${days(r.d * DAY)}` : r.ask.d === r.d * DAY ? null : `best ask near here matures at ${days(r.ask.d)}`; return <div key={r.d} className={r.d === tenor ? s.on : ''} aria-pressed={r.d === tenor} role="button" tabIndex={0} onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }} title={`${num(r.d * DAY, 0, 0)} blocks${askNote ? ` · ${askNote}` : ''} · click to use`}><span>{days(r.d * DAY)}</span><span className={s.ask}>{pct(r.ask?.y)}</span><span className={s.bid}>{pct(r.bid)}</span></div>; })}
       </div>
     </div>
   </section>;

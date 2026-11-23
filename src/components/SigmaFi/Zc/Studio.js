@@ -11,7 +11,7 @@ import {
   fromMarket,
 } from './adapter';
 import { DAY, GRID, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, repaymentFor, priceForYield, yieldForPrice, windowBest, coverage, liquidationPrice, collateralFor, snapMaturity, curveAt, lineAt, fitTo, shapeCurve, offerYieldAt, roundDown, roundUp, twoPointAt } from './math';
-import { combinedAskLine } from './market';
+import { combinedAskLine, windowAskLine } from './market';
 import Chart, { niceDomain } from './Chart';
 import { CurveEditor, TimeEditor } from './editors';
 import {
@@ -34,7 +34,7 @@ import { SellStudio, SharesStudio, LotStudio, WrapStudio } from './StudioMore';
 import { CREATE, ROOT, useNav } from './Shell';
 import s from './zc.module.css';
 
-const EMPTY_CURVES = { bidLine: [], askLine: [], dots: [], rb: null };
+const EMPTY_CURVES = { bidLine: [], askLine: [], askFit: [], dots: [], rb: null };
 
 export function useMarketCurves(st, market, cover = DEFAULT_COVER) {
   const { curves } = useCurves(st, market, { coverage: Math.max(MIN_COVER, cover), kind: 'all', matchable: !st.oracle.refreshPending, grid: false });
@@ -42,7 +42,10 @@ export function useMarketCurves(st, market, cover = DEFAULT_COVER) {
     if (!curves) return EMPTY_CURVES;
     return {
       bidLine: curves.bidLine,
-      askLine: combinedAskLine(curves, null, st.height),
+      // `askLine` is drawn and read: window orders only, since fixed asks are dots. `askFit` joins every
+      // ask into one line for fitting a curve through them ("Hit asks", "Join asks"), never for display.
+      askLine: windowAskLine(curves, null, st.height),
+      askFit: combinedAskLine(curves, null, st.height),
       dots: curves.dots,
       rb: curves,
     };
@@ -747,7 +750,8 @@ function LendStudio({ st, params }) {
 
   const market2 = useMemo(() => ({
     bidLine: mk.bidLine,
-    askLine: mk.askLine.length ? mk.askLine : simAskLine,
+    askLine: mk.rb ? mk.askLine : [],
+    askFit: mk.rb ? mk.askFit : simAskLine,
     dots: mk.dots.length
       ? mk.dots.map(q => ({ ...q, hit: takenIds.has(q.id) }))
       : simDots,

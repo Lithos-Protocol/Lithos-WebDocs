@@ -495,7 +495,7 @@ function RewardsCard({ rewards, error, onClaimed }) {
 
 /** Where the arb stake stands, in the order that decides what the card says. */
 function arbState(arb) {
-  if (arb.paused) return { id: 'paused', label: 'Paused until restart', tone: s.trustUnverified };
+  if (arb.paused) return { id: 'paused', label: 'Paused', tone: s.trustUnverified };
   if (!arb.enabled) return { id: 'off', label: 'Arb off', tone: s.trustUnverified };
   if (big(arb.nanoErgs) === 0n) return { id: 'empty', label: 'Not funded', tone: s.trustUnsafe };
   return { id: 'active', label: 'Active', tone: s.trustVerified };
@@ -504,7 +504,7 @@ function arbState(arb) {
 const ARB_NOTES = {
   active: 'Cycles in your own blocks start from the largest box here and return it in the same block.',
   empty: 'Auto-reserve sends the stake here once the wallet holds twice its size. ERG you send here is used too.',
-  paused: 'Reclaimed. Arbitrage and auto-reserve resume when the client restarts.',
+  paused: 'Reclaimed. Arbitrage and auto-reserve stay off until you resume them or the client restarts.',
   off: 'Arbitrage is off. Anything still here can be reclaimed.',
 };
 
@@ -514,6 +514,23 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
   const [reclaiming, setReclaiming] = useState(false);
   const [result, setResult] = useState(null);
   const [reclaimError, setReclaimError] = useState(null);
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState(null);
+
+  // Arb and auto-reserve run again; the card reads the stake afresh
+  const resume = async () => {
+    setResuming(true);
+    setResumeError(null);
+    try {
+      await api.resumeArbStake();
+      setResult(null);
+      onReclaimed();
+    } catch (e) {
+      setResumeError(e.message);
+    } finally {
+      setResuming(false);
+    }
+  };
 
   const reclaim = async () => {
     setReclaiming(true);
@@ -539,6 +556,11 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
         <h3 className={m.cardTitle}>Arb stake</h3>
         <span className={s.arbHeadSide}>
           {state && <span className={`${s.trust} ${state.tone}`}>{state.label}</span>}
+          {arb && arb.paused && arb.enabled && (
+            <button className={s.ghostBtn} type="button" onClick={resume} disabled={resuming}>
+              {resuming ? 'Resuming…' : 'Resume'}
+            </button>
+          )}
           {arb && held > 0n && !confirming && (
             <button className={s.ghostBtn} type="button" onClick={() => setConfirming(true)} disabled={reclaiming}>
               Reclaim
@@ -590,7 +612,7 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
         <div className={s.confirm}>
           <span>
             Send {fmtErg(arb.nanoErgs)} ERG in {fmtInt(arb.boxes)} box{arb.boxes === 1 ? '' : 'es'} back to your
-            primary address. Arbitrage stops until the client restarts.
+            primary address. Arbitrage stops until you resume it or the client restarts.
           </span>
           <span className={s.confirmBtns}>
             <button className={s.ghostBtn} type="button" onClick={() => setConfirming(false)}>
@@ -605,6 +627,11 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
       {reclaimError && (
         <Alert kind="error" title="Reclaim failed">
           {reclaimError}
+        </Alert>
+      )}
+      {resumeError && (
+        <Alert kind="error" title="Not resumed">
+          {resumeError}
         </Alert>
       )}
       {result && (

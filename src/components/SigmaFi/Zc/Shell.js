@@ -74,11 +74,11 @@ export default function Shell({ view, title, children }) {
     ? <><strong>{st.loading ? 'Connecting to Lithos Client…' : 'Lithos Client offline'}</strong><br />{st.error || 'Open the menu to configure the client URL or API key.'}</>
     : st.oracle.missing
       ? <><strong>Block #{num(st.height, 0, 0)}</strong><br />No confirmed ERG/USD oracle box found. Oracle-rule trades are paused.</>
-      : <><strong>Block #{num(st.height, 0, 0)}</strong><br />ERG/USD oracle ${num(st.oracle.price, 2)}, {st.oracle.age} blocks old. {st.oracle.refreshPending ? 'Oracle pool refresh in mempool: oracle trades wait a block.' : st.oracle.age > 30 ? 'Stale: oracle-rule fills and guarded trades are paused.' : 'Fresh enough for oracle-rule trades (60 blocks for bonds, 30 for offers).'}</>;
+      : <><strong>Block #{num(st.height, 0, 0)}</strong><br />ERG/USD oracle ${num(st.oracle.price, 2)}, {st.oracle.age} blocks old. {st.oracle.refreshPending ? 'Competing oracle pool refreshes in mempool: oracle trades wait a block.' : st.oracle.pending ? 'Oracle pool refreshing: trades price at this new rate, and a send may wait for the refresh to confirm.' : st.oracle.age > 30 ? 'Stale: oracle-rule fills and guarded trades are paused.' : 'Fresh enough for oracle-rule trades (60 blocks for bonds, 30 for offers).'}</>;
 
   const chainLabel = !st.connected
     ? (st.loading ? 'Connecting…' : 'Client offline')
-    : `#${num(st.height, 0, 0)}${st.oracle.missing ? ' · no oracle' : ` · ERG $${num(st.oracle.price, 2)}`}`;
+    : `#${num(st.height, 0, 0)}${st.oracle.missing ? ' · no oracle' : ` · ERG $${num(st.oracle.price, 2)}${st.oracle.pending ? ' (refreshing)' : ''}`}`;
 
   return <Layout title={title ? `${title} · SigmaFi` : 'SigmaFi'} description="SigmaFi: a peer-to-peer bond market on Ergo (ZC Standard).">
     <div className={s.app} ref={root}>

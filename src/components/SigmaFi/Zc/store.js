@@ -27,7 +27,7 @@ const UNIT_KEY = 'sigmafi-zc-units';
 const MARKET_KEY = 'sigmafi-zc-market';
 
 const EMPTY_WALLET = { ERG: 0, SigUSD: 0, tokens: [], rawNanoErg: '0' };
-const EMPTY_ORACLE = { price: 0, nanoErgPerUsd: null, age: 0, updatedHeight: 0, refreshPending: false, missing: true };
+const EMPTY_ORACLE = { price: 0, nanoErgPerUsd: null, age: 0, updatedHeight: 0, refreshPending: false, pending: false, missing: true };
 
 const state = {
   connected: false,
@@ -356,6 +356,7 @@ async function poll({ force = false } = {}) {
         age: res.oracle.age ?? 0,
         updatedHeight: res.oracle.updatedHeight ?? 0,
         refreshPending: !!res.oracle.refreshPending,
+        pending: !!res.oracle.pending,
         missing: false,
       };
     } else {

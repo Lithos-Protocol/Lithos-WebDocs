@@ -54,8 +54,11 @@ export const claimRewards = () => request('/wallet/rewards/claim', { method: 'PO
 /** GET /wallet/arb — the arb address and the confirmed boxes at it, which the balances leave out. */
 export const getArbStake = () => request('/wallet/arb', { auth: true });
 
-/** POST /wallet/arb/reclaim — sends everything at the arb address to the primary address and stops arb. */
+/** POST /wallet/arb/reclaim — sends everything at the arb address to the primary address and pauses arb. */
 export const reclaimArbStake = () => request('/wallet/arb/reclaim', { method: 'POST', auth: true });
+
+/** POST /wallet/arb/resume — runs arb again after a reclaim, re-arming auto-reserve. Answers as GET /wallet/arb. */
+export const resumeArbStake = () => request('/wallet/arb/resume', { method: 'POST', auth: true });
 
 /** GET /wallet/tokens/verified — open, so it doubles as the connection test. */
 export const getVerifiedTokens = () => request('/wallet/tokens/verified');

@@ -110,6 +110,8 @@ function notifyResult(res, label) {
   const tx = res?.txId ? ` (${short(res.txId)})` : '';
   if (outcome === 'uncertain') {
     zc.notify(`${label}: broadcast status uncertain${tx}. Check your portfolio before retrying.`, 'warn');
+  } else if (res?.outcome === 'held') {
+    zc.notify(`${label}: held until the oracle refresh it reads confirms, then sent by the client.`, 'warn');
   } else {
     zc.notify(`${label}${tx}.`);
   }

@@ -43,24 +43,37 @@ const KIND_COLORS = {
   'lithosdex-t2t-batch': '#2dd4bf',
   // The batch's teal, darker, so a pool flush reads as LithosDex work without passing for a batch.
   'lithosdex-flush': '#0d9488',
+  // The flush's teal, striped: a token/token pool flush.
+  'lithosdex-t2t-flush': '#0d9488',
   'ergodex-batch': '#f472b6',
   'storage-rent': '#fb923c',
-  // Arb: four shades of one green, darkest to lightest, so the arb stage reads as one family.
+  // The arb stage's kinds.
   arb: '#c43e00', // a pool cycle through ErgoDEX pools; an older client sends every arb leg as this
   'arb-lithosdex': '#ec816e', // a pool cycle with a LithosDex leg
   'arb-machina': '#a0c268', // a Machina order filled through a LithosDex ERG pool
   'arb-grid': '#f4783f', // a Machina token/token grid: its fill and the sale of its gap
+  'arb-zc': '#fdba74', // SigmaFi ZC collateral bought and sold through pools
   // The Extensions section's indigo, the one hue free between NISP blue and activate violet.
   'difficulty-forward': '#818cf8',
-  // Lime, free in this palette: SigmaFi bond liquidations, whose fees go to the pot.
+  // Lime, free in this palette: first-generation SigmaFi liquidations, from older clients.
   'sigmafi-liquidation': '#a3e635',
+  // SigmaFi ZC: shades of the same lime, related kinds sharing a shade, one of them striped.
+  'sigmafi-zc-pack': '#84cc16', // liquidations, expiry refunds and refreshes packed together
+  'sigmafi-zc-refresh': '#84cc16',
+  'sigmafi-zc-match-order': '#bef264',
+  'sigmafi-zc-match-ask': '#d9f99d',
+  'sigmafi-zc-mint-shares': '#65a30d',
+  'sigmafi-zc-pull': '#65a30d',
+  'sigmafi-zc-mint-wrap': '#4d7c0f',
+  'sigmafi-zc-wrap-refresh': '#4d7c0f',
   'mempool-ancestor': '#64748b',
 };
 const FALLBACK = '#475569';
 const colorOf = (kind) => KIND_COLORS[kind] ?? FALLBACK;
 
 /** Kinds drawn striped, told apart from a kind of the same hue by pattern. */
-const STRIPED = new Set(['lithosdex-t2t-batch','difficulty-forward','storage-rent','fraud-proof', 'holding-topup']);
+const STRIPED = new Set(['lithosdex-t2t-batch', 'lithosdex-t2t-flush', 'difficulty-forward', 'storage-rent', 'fraud-proof',
+  'holding-topup', 'sigmafi-zc-refresh', 'sigmafi-zc-pull', 'sigmafi-zc-wrap-refresh']);
 /** A kind's CSS background: its colour, striped for the kinds above. The cube draws its own stripes. */
 const paintOf = (kind) => (STRIPED.has(kind) ? stripes(colorOf(kind)) : colorOf(kind));
 
@@ -78,14 +91,24 @@ const KIND_LABELS = {
   'lithosdex-batch': 'LithosDex batch',
   'lithosdex-t2t-batch': 'LithosDex token/token batch',
   'lithosdex-flush': 'LithosDex flush',
+  'lithosdex-t2t-flush': 'LithosDex token/token flush',
   'ergodex-batch': 'ErgoDEX batch',
   'storage-rent': 'storage rent',
   arb: 'arb',
   'arb-lithosdex': 'arb · LithosDex',
   'arb-machina': 'arb · Machina',
   'arb-grid': 'arb · grid',
+  'arb-zc': 'arb · ZC collateral',
   'difficulty-forward': 'difficulty forward',
   'sigmafi-liquidation': 'SigmaFi liquidation',
+  'sigmafi-zc-pack': 'ZC · liquidations and refunds',
+  'sigmafi-zc-refresh': 'ZC · bond refresh',
+  'sigmafi-zc-match-order': 'ZC · order fill',
+  'sigmafi-zc-match-ask': 'ZC · ask fill',
+  'sigmafi-zc-mint-shares': 'ZC · share mint',
+  'sigmafi-zc-pull': 'ZC · share pull',
+  'sigmafi-zc-mint-wrap': 'ZC · wrap',
+  'sigmafi-zc-wrap-refresh': 'ZC · wrap refresh',
   'mempool-ancestor': 'mempool ancestor',
 };
 const labelOf = (kind) => KIND_LABELS[kind] ?? kind;

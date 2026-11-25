@@ -108,12 +108,48 @@ function useNftChecks(candidates, auto) {
   return { checks, pending, error, retry: () => check(failed), check };
 }
 
-/** A token's standing: the verified list first, then what a provision check found. */
-function statusOf(t, check, pending) {
+/** Named the way ZC names the tokens it mints. Anyone can mint a token with that name. */
+const zcNamed = (t) => typeof t.name === 'string' && t.name.startsWith('ZCS-');
+
+/**
+ * SigmaFi ZC checks, once per token id while the page is open: every token off the verified list with `auto`,
+ * only those named like ZC tokens without it. A client that cannot answer leaves them unmarked.
+ */
+function useZcChecks(tokens, auto) {
+  const [zc, setZc] = useState({});
+  const asked = useRef(new Set());
+  useEffect(() => {
+    const due = tokens
+      .filter((t) => !t.verified && (auto || zcNamed(t)) && !asked.current.has(t.tokenId))
+      .map((t) => t.tokenId);
+    if (!due.length) return;
+    due.forEach((id) => asked.current.add(id));
+    (async () => {
+      for (let i = 0; i < due.length; i += api.ZC_LOOKUP_MAX) {
+        let answer;
+        try {
+          answer = await api.lookupZcAssets(due.slice(i, i + api.ZC_LOOKUP_MAX));
+        } catch {
+          return;
+        }
+        setZc((prev) => ({ ...prev, ...answer?.tokens }));
+      }
+    })();
+  }, [tokens, auto]);
+  return zc;
+}
+
+const ZC_STATUS = { bondUnit: 'zcBondUnit', shares: 'zcShares', wrapReceipt: 'zcWrap' };
+const ZC_SUB = { zcBondUnit: 'Bond unit', zcShares: 'Bond shares', zcWrap: 'Wrap receipt' };
+
+/** A token's standing: the verified list first, then what the provision, ZC and bond checks found. */
+function statusOf(t, check, pending, zc) {
   if (t.verified) return 'verified';
   if (check?.provisionNft) return 'provision';
+  if (zc?.verified && ZC_STATUS[zc.kind]) return ZC_STATUS[zc.kind];
   if (check?.bond?.bondAsset && check.bond.verified) return 'bond';
   if (check?.bond && (check.bond.bondAsset || t.name === 'SigmaFi ZC-Bond')) return 'fakeBond';
+  if (zc && zcNamed(t)) return 'fakeZc';
   if (pending) return 'checking';
   if (check?.redeemed) return 'redeemed';
   if (check && ldNamed(t)) return 'fakeNft';
@@ -226,6 +262,7 @@ function TokensCard({ tokens }) {
   const candidates = useMemo(() => tokens.filter(isNftCandidate), [tokens]);
   const auto = autoChoice ?? tokens.length <= AUTO_CHECK_MAX_TOKENS;
   const nft = useNftChecks(candidates, auto);
+  const zcChecks = useZcChecks(tokens, auto);
   const unchecked = candidates.filter((t) => !nft.checks[t.tokenId] && !nft.pending.has(t.tokenId));
   const selectable = auto ? null : new Set(unchecked.map((t) => t.tokenId));
 
@@ -303,7 +340,8 @@ function TokensCard({ tokens }) {
           </div>
           {paged.rows.map((t) => {
             const check = nft.checks[t.tokenId];
-            const status = statusOf(t, check, nft.pending.has(t.tokenId));
+            const zc = zcChecks[t.tokenId];
+            const status = statusOf(t, check, nft.pending.has(t.tokenId), zc);
             const pool = check?.provisionNft ? check.pool : null;
             const label = tokenLabel(t, check);
             return (
@@ -318,8 +356,8 @@ function TokensCard({ tokens }) {
                       aria-label={`Select ${label} to check as a provision NFT`}
                     />
                   )}
-                  <AssetHover className={s.tokenCell} details={<TokenHover t={t} check={check} status={status} candidate={isNftCandidate(t)} metadata={metadata} assetChecks={nft.checks} />}>
-                    <AssetLink tokenId={t.tokenId} check={check}>
+                  <AssetHover className={s.tokenCell} details={<TokenHover t={t} check={check} zc={zc} status={status} candidate={isNftCandidate(t)} metadata={metadata} assetChecks={nft.checks} />}>
+                    <AssetLink tokenId={t.tokenId} check={check} zc={zc}>
                     {pool ? (
                       <PairIcons x={pool.tokenX} y={pool.tokenY} size={20} />
                     ) : check?.bond?.verified ? (
@@ -328,16 +366,20 @@ function TokensCard({ tokens }) {
                       <TokenIcon tokenId={t.tokenId} label={t.ticker ?? t.name} size={26} />
                     )}
                     <span className={s.tokenText}>
-                      <span className={t.verified || pool || status === 'bond' ? s.tokenName : s.tokenNameUnverified}>{label}</span>
+                      <span className={t.verified || pool || status === 'bond' || ZC_SUB[status] ? s.tokenName : s.tokenNameUnverified}>{label}</span>
                       {t.verified && t.name && t.name !== t.ticker && <span className={s.tokenSub}>{t.name}</span>}
                       {pool ? (
                         <span className={s.tokenSubLink}>
                           {pairLabel(pool)} provision
                         </span>
+                      ) : ZC_SUB[status] ? (
+                        <span className={s.tokenSubLink}>{ZC_SUB[status]}</span>
                       ) : status === 'bond' ? (
                         <span className={s.tokenSubLink}>{check.bond.bond ? 'Fixed-term loan' : 'Settled bond'}</span>
                       ) : status === 'fakeNft' ? (
                         <span className={s.tokenSubWarn}>owns no provision</span>
+                      ) : status === 'fakeZc' ? (
+                        <span className={s.tokenSubWarn}>not minted by a ZC contract</span>
                       ) : (
                         !t.verified &&
                         t.name && (

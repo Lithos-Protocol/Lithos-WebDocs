@@ -83,6 +83,10 @@ const TRUST = {
   checking: { label: 'Checking', cls: 'trustUnverified', hint: 'Asking the client whether this token owns a provision' },
   bond: { label: 'ZC-Bond', glyph: '✓', cls: 'trustBond', hint: 'A SigmaFi bond asset, checked against the order that minted it' },
   fakeBond: { label: 'Not a ZC-Bond', glyph: '!', cls: 'trustUnsafe', hint: 'Named or minted like a bond asset, but not the one its bond was created with' },
+  zcBondUnit: { label: 'ZC bond unit', glyph: '✓', cls: 'trustBond', hint: 'A SigmaFi ZC bond unit, minted by a standard order' },
+  zcShares: { label: 'ZC shares', glyph: '✓', cls: 'trustBond', hint: 'Shares of a SigmaFi ZC bond, minted by a standard share vault' },
+  zcWrap: { label: 'ZC wrap receipt', glyph: '✓', cls: 'trustBond', hint: 'A SigmaFi ZC wrap receipt, minted by the standard wrap contract' },
+  fakeZc: { label: 'Not ZC', glyph: '!', cls: 'trustUnsafe', hint: 'Named like a SigmaFi ZC token, but no standard ZC contract minted it' },
 };
 
 /** A token's display name: ERG, a verified ticker, the minter's chosen name, or a short id. */

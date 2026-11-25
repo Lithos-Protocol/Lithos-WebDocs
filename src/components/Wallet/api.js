@@ -74,3 +74,9 @@ export const BOND_LOOKUP_MAX = 50;
 
 /** POST /sigmafi/old/assets — which of up to 50 tokens are first-generation SigmaFi bond assets, read from the chain. */
 export const lookupBonds = (tokenIds) => request('/sigmafi/old/assets', { method: 'POST', body: { tokenIds } });
+
+/** The most token ids one `POST /sigmafi/zc/assets` takes. */
+export const ZC_LOOKUP_MAX = 50;
+
+/** POST /sigmafi/zc/assets — each token's ZC kind (`bondUnit`, `shares`, `wrapReceipt` or `token`), proven from chain. */
+export const lookupZcAssets = (tokenIds) => request('/sigmafi/zc/assets', { method: 'POST', body: { tokenIds } });

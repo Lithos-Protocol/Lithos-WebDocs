@@ -12,7 +12,7 @@ import {
   toRaw,
 } from './adapter';
 import { askInfo, bondOf } from './market';
-import { GRID, SHARES, offerYieldAt, liquidationPrice, coverage, lotPrice, vaultAuction, windowCandidates } from './math';
+import { GRID, shareCount, shareFrac, offerYieldAt, liquidationPrice, coverage, lotPrice, vaultAuction, windowCandidates } from './math';
 import { Button, Check, Cover, Field, Icon, KV, Modal, NumIn, Seg, Tag, Token, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, durLong } from './format';
 import { Spark } from './bits';
@@ -175,12 +175,12 @@ export function FundAsk({ ask, st, onClose }) {
   const picks = useMemo(() => (isWindow ? windowCandidates(ask, null, st.height) : []), [ask.id, st.height]);
   const firstGrid = picks.find(d => (st.height + d) % GRID === 0) ?? picks[0];
   const [pick, setPick] = useState(firstGrid);
-  const [share, setShare] = useState(ask.kind === 'shares' ? (ask.units / SHARES) * 100 : null);
+  const [share, setShare] = useState(ask.kind === 'shares' ? shareFrac(ask) * 100 : null);
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState(null);
 
   const info = askInfo(ask, st, isWindow ? pick : undefined);
-  const units = ask.kind === 'shares' ? Math.round(Math.min(ask.units, Math.max(ask.minFill || 1, ((share || 0) / 100) * SHARES))) : 1;
+  const units = ask.kind === 'shares' ? Math.round(Math.min(ask.units, Math.max(ask.minFill || 1, ((share || 0) / 100) * shareCount(ask)))) : 1;
   const frac = ask.kind === 'shares' && ask.units > 0 ? units / ask.units : 1;
   const bond = bondOf(ask), m = ask.market;
 
@@ -238,7 +238,7 @@ export function FundAsk({ ask, st, onClose }) {
     {isWindow && picks.length > 0 && <div className={s.field}><span className={s.fieldLabel}>You pick the maturity</span>
       <input type="range" min={0} max={picks.length - 1} value={Math.max(0, picks.indexOf(pick))} onChange={e => setPick(picks[+e.target.value])} aria-label="Maturity" />
       <span className={s.fieldHint}>{dateAt(st.height + pick)} · #{num(st.height + pick, 0, 0)} · {durLong(pick)}{(st.height + pick) % GRID === 0 ? ' · grid height' : ''}</span></div>}
-    {ask.kind === 'shares' && <div className={s.field}><span className={s.fieldLabel}>Shares <span className={s.dim}>{num((ask.units / SHARES) * 100, 2)} available</span></span><NumIn value={share} onChange={setShare} suffix="of 100" min={0.01} max={(ask.units / SHARES) * 100} /></div>}
+    {ask.kind === 'shares' && <div className={s.field}><span className={s.fieldLabel}>Shares <span className={s.dim}>{num(shareFrac(ask) * 100, 2)} available</span></span><NumIn value={share} onChange={setShare} suffix="of 100" min={0.01} max={shareFrac(ask) * 100} /></div>}
     <KV rows={[
       ['You pay', amtU(quotedCost, m)],
       ['You get at maturity', amtU(face, m), 'bid'],
@@ -463,26 +463,38 @@ export function Extinguish({ bond, st, onClose }) {
   </Modal>;
 }
 
-/* ---------- AddCollateral (supports ERG and SigUSD collateral top-ups) ---------- */
+/* ---------- AddCollateral: ERG on any bond, SigUSD where the bond is in it or holds it, any token it holds ---------- */
 export function AddCollateral({ pos, st, onClose }) {
   const b = pos.bond, m = b.market;
-  const primaryAsset = m === 'ERG' ? 'SigUSD' : 'ERG';
+  const held = b.collateral.tokens || [];
+  const assets = [
+    ['ERG', 'ERG'],
+    ...(m === 'SigUSD' || b.collateral.usd > 0 ? [['SigUSD', 'SigUSD']] : []),
+    ...held.map(t => [t.id, t.ticker]),
+  ];
+  const [asset, setAsset] = useState('ERG');
+  const token = held.find(t => t.id === asset) || null;
+  const label = token ? token.ticker : asset;
   const [amount, setAmount] = useState(null);
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState(null);
+  const pick = v => { setAsset(v); setAmount(null); };
 
   const waitFrom = b.recollateralizeFrom ?? ((b.created ?? b.start) + 60);
   const wait = waitFrom - st.height;
-  const nextColl = primaryAsset === 'ERG'
-    ? { ...b.collateral, erg: (b.collateral.erg || 0) + (amount || 0) }
-    : { ...b.collateral, usd: (b.collateral.usd || 0) + (amount || 0) };
+  const nextColl = asset === 'ERG' ? { ...b.collateral, erg: (b.collateral.erg || 0) + (amount || 0) }
+    : asset === 'SigUSD' ? { ...b.collateral, usd: (b.collateral.usd || 0) + (amount || 0) }
+    : b.collateral;
   const after = st.oracle.price > 0 ? coverage(nextColl, b.repayment, m, st.oracle.price) : null;
+  const inWallet = asset === 'ERG' || asset === 'SigUSD' ? st.wallet[asset] || 0
+    : (st.wallet.tokens || []).find(t => t.id === asset)?.amount || 0;
 
   const body = useMemo(() => {
     if (!amount || amount <= 0) return null;
-    if (primaryAsset === 'ERG') return { nanoErg: toErg(amount, 'floor') };
-    return { tokens: [{ tokenId: SIGUSD_ID, amount: toRaw(amount, 2, 'floor') }] };
-  }, [amount, primaryAsset]);
+    if (asset === 'ERG') return { nanoErg: toErg(amount, 'floor') };
+    if (asset === 'SigUSD') return { tokens: [{ tokenId: SIGUSD_ID, amount: toRaw(amount, 2, 'floor') }] };
+    return { tokens: [{ tokenId: asset, amount: toRaw(amount, token?.decimals ?? 0, 'floor') }] };
+  }, [amount, asset, token?.decimals]);
 
   const oracleRefreshing = useOracleRefreshing();
   const { quote, checking, error: checkErr, requote } = useCheck(
@@ -491,7 +503,7 @@ export function AddCollateral({ pos, st, onClose }) {
     { enabled: !!body && wait <= 0 },
   );
   const refused = (quote?.refusals?.length || 0) > 0;
-  const short_ = st.portfolioLoaded && amount > (st.wallet[primaryAsset] || 0);
+  const short_ = st.portfolioLoaded && amount > inWallet;
 
   const submit = async () => {
     setSending(true);
@@ -499,7 +511,7 @@ export function AddCollateral({ pos, st, onClose }) {
     try {
       const limits = limitsFromQuote(quote, m);
       const res = await api.recollateralize(b.id, { ...body, ...(limits ? { limits } : {}) });
-      notifyResult(res, `Added ${amtU(amount, primaryAsset)} of collateral`);
+      notifyResult(res, `Added ${token ? `${num(amount, token.decimals, 0)} ${label}` : amtU(amount, asset)} of collateral`);
       await zc.refresh();
       onClose();
     } catch (e) {
@@ -512,7 +524,8 @@ export function AddCollateral({ pos, st, onClose }) {
 
   return <Modal title="Add collateral" eyebrow="Recollateralize" onClose={onClose}
     footer={<Button variant="primary" disabled={!body || wait > 0 || short_ || sending || checking || !quote || refused || !api.hasApiKey() || oracleRefreshing} onClick={submit}>{sending ? 'Signing…' : wait > 0 ? `Opens in ${wait} blocks` : oracleRefreshing ? 'Waiting for oracle…' : 'Add collateral'}</Button>}>
-    <NumIn size="lg" value={amount} onChange={setAmount} suffix={primaryAsset} placeholder="0" />
+    {assets.length > 1 && <Seg options={assets} value={asset} onChange={pick} label="Collateral asset" />}
+    <NumIn size="lg" value={amount} onChange={setAmount} suffix={label} placeholder="0" />
     <KV rows={[
       ['Cover now', <Cover value={b.cov ?? coverage(b.collateral, b.repayment, m, st.oracle.price)} ratio={b.ratio} />],
       ['Cover after', <Cover value={quote?.terms?.coverBpsAfter != null ? quote.terms.coverBpsAfter / 100 : after} ratio={b.ratio} />],
@@ -520,7 +533,7 @@ export function AddCollateral({ pos, st, onClose }) {
       ...feeRows(quote),
     ]} />
     {wait > 0 && <Callout tone="warn" icon="clock">A bond moves at most once per 60 blocks. Opens at #{num(waitFrom, 0, 0)}.</Callout>}
-    {short_ && <Callout tone="bad" icon="alert">Your wallet holds {amtU(st.wallet[primaryAsset], primaryAsset)}.</Callout>}
+    {short_ && <Callout tone="bad" icon="alert">Your wallet holds {token ? `${num(inWallet, token.decimals, 0)} ${label}` : amtU(inWallet, asset)}.</Callout>}
     {body && wait <= 0 && <QuoteFeedback quote={quote} checking={checking} checkErr={checkErr} sendErr={sendErr} oracleRefreshing={oracleRefreshing} />}
   </Modal>;
 }
@@ -734,7 +747,8 @@ export function Wrap({ token, st, onClose }) {
   const body = useMemo(() => ({ tokenId: token.id }), [token.id]);
   const { quote, checking, error: checkErr, requote } = useCheck(() => api.checkCreateWrap(body), [token.id, oracleRefreshing], { delay: 40 });
   const refused = (quote?.refusals?.length || 0) > 0;
-  const totalErg = quote?.paysNanoErgs ? fromErg(quote.paysNanoErgs) : 0.036;
+  // Two minimum boxes, the 0.03 refresh reserve and the 0.005 mint fee, plus the miner fee
+  const totalErg = quote?.paysNanoErgs ? fromErg(quote.paysNanoErgs) : 0.038;
   const short_ = st.portfolioLoaded && st.wallet.ERG < totalErg;
 
   const submit = async () => {

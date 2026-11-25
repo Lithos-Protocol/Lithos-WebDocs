@@ -1,11 +1,11 @@
 /* Profit and loss helpers for lending positions and lend offers.
  * Cost basis and mark-to-market values come from the Lithos Client (`GET /sigmafi/zc/portfolio`).
  * When a position has no recorded acquisition cost (`p.cost == null`), P&L reads as unpriced. */
-import { DAY, SHARES, YEAR, yieldForPrice } from './math';
+import { DAY, shareFrac, YEAR, yieldForPrice } from './math';
 
 export const PNL_HELP = 'Marked at the best bid for the maturity left: what a lend offer would pay for it now. Bonds no bid can price are marked at their accrued value. Before fees.';
 
-export const fracOf = p => (p.kind === 'shares' ? p.units / SHARES : 1);
+export const fracOf = shareFrac;
 export const paidOf = p => p.paid ?? (p.cost?.paid ?? null);
 
 /** Value a settlement dictionary in the bond's market at the oracle price. */

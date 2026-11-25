@@ -233,10 +233,10 @@ function BondImg({ kind, size, title }) {
 }
 
 /* A bond or order mark. Pass `bond` (and `order` for an open order) for a hover card with its terms. */
-export function BondMark({ kind = 'unit', size = 28, title, bond, order, units, oracle }) {
+export function BondMark({ kind = 'unit', size = 28, title, bond, order, units, count, oracle }) {
   const img = <BondImg kind={kind} size={size} title={title} />;
   if (!bond) return img;
-  return <Tip wide content={<BondCard kind={kind} bond={bond} order={order} units={units} oracle={oracle} />}>{img}</Tip>;
+  return <Tip wide content={<BondCard kind={kind} bond={bond} order={order} units={units} count={count} oracle={oracle} />}>{img}</Tip>;
 }
 
 function CardHead({ mark, title, sub, tag }) {
@@ -246,9 +246,9 @@ function Rows({ rows }) {
   return <dl className={s.cardTipRows}>{rows.filter(Boolean).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
 
-export function BondCard({ kind, bond, order, units, oracle = 2.15 }) {
+export function BondCard({ kind, bond, order, units, count = SHARES, oracle = 2.15 }) {
   const h = nowH(), isOrder = kind === 'order';
-  const frac = kind === 'shares' && units ? units / SHARES : 1;
+  const frac = kind === 'shares' && units ? units / count : 1;
   const cov = bond.rule === 'oracle' ? (bond.cov ?? (oracle > 0 && bond.collateral ? coverage(bond.collateral, bond.repayment, bond.market, oracle) : null)) : null;
   const c = bond.collateral || { erg: 0, usd: 0, tokens: [] };
   const coll = [c.erg > 0.0011 && `${num(c.erg, 3, 0)} ERG`, c.usd > 0 && `${num(c.usd, 2, 0)} SigUSD`, ...(c.tokens || []).map(tokenTitle)].filter(Boolean).join(' + ') || '—';

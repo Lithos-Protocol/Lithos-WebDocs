@@ -30,7 +30,7 @@ has two SigmaFi sections:
 :::note First-generation routes moved in 1.0.9
 First-generation endpoints are served only under `/sigmafi/old/` with no aliases; calling unprefixed
 `/sigmafi/orders` or `/sigmafi/bonds` returns `404`. Legacy first-generation bond batching has also been
-removed — `batching.sigmafi` now exclusively runs the SigmaFi ZC Standard batcher.
+removed: `batching.sigmafi` now runs only the SigmaFi ZC Standard batcher.
 :::
 
 ## How a ZC Standard bond works
@@ -46,14 +46,25 @@ between the principal funded and the repayment.
 | Maturity mode | **Fixed** block height, **Term** (blocks counted from fill), or **Window** (lender chooses a maturity within the borrower's min/max range) |
 | Pricing | **Fixed** principal, or **Yield-priced** (`PricedOrder` / `PricedAsk`) whose principal moves along a yield curve over time |
 | Collateral | ERG and any tokens locked in the bond until repayment or liquidation |
-| Liquidation rule | **Maturity** (liquidatable from maturity on) or **Oracle** (also liquidatable early when ERG/SigUSD cover falls below the bond's collateral ratio, checked against the confirmed ERG/USD v2 oracle) |
+| Liquidation rule | **Maturity** (liquidatable from maturity on) or **Oracle** (also liquidatable early when ERG/SigUSD cover falls below the bond's collateral ratio, checked against the ERG/USD v2 oracle) |
 | Fill / Sale guard | Optional contract-enforced entry guard requiring minimum collateral cover and a fresh oracle at fill time |
 | Fee reserve | ERG locked in the bond above the collateral to pay a liquidator (default 0.05 ERG); returned to the bond holder on repayment |
 
 Filling an order mints **three units** of the bond asset (using `INPUTS(0)`'s box id): **two units** stay
 locked inside the bond (and later inside its `BondVault` settlement box), and **one circulating unit** goes
-to the lender (or straight into a share mint request). Whoever holds the circulating unit — or the shares
-minted against it — owns the claim on settlement.
+to the lender (or straight into a share mint request). Whoever holds the circulating unit, or the shares
+minted against it, owns the claim on settlement.
+
+### Limits on every ZC box
+
+The Ergo node and the ZC contracts set the following limits. The client refuses a write that breaks one
+before it signs anything:
+
+| Limit | What it means for you |
+|---|---|
+| 30 collateral tokens | An order, a Dutch share vault and a share purchase hold at most 30 distinct tokens. The panel's token picker stops at 30. |
+| 4,096 bytes per box | The node refuses a larger box. A lend offer is refused if the box its first fill leaves would pass 4,096 bytes. |
+| Box minimum per byte | Every box holds at least the node's minimum for its size. The client sizes the boxes it builds to that minimum. |
 
 ### Closing a loan early (**Extinguish**)
 
@@ -66,7 +77,7 @@ If a borrower buys back (or otherwise holds) the circulating bond unit for their
 
 - **Direct 3-unit burn:** Spends the live bond together with the borrower's circulating unit (and an
   authorizing input at the borrower's script, which the unit box itself satisfies when held at that address)
-  and burns all 3 units of the bond asset directly on the bond — skipping `BondVault` entirely.
+  and burns all 3 units of the bond asset directly on the bond, skipping `BondVault` entirely.
 - **Valid at any height:** Works before, at, or after maturity (even if the bond is currently liquidatable,
   though it races any competing liquidation transaction). No oracle read and no full face-value repayment
   are required.
@@ -78,8 +89,9 @@ If a borrower buys back (or otherwise holds) the circulating bond unit for their
   **Your loan** with a **Buy back** action.
   - Buying from a `PricedAsk` requires the live bond as a data input, so buyback and extinguish run as two
     transactions: buy the unit first, then extinguish from **Portfolio** or the bond page.
-  - If the bond was split into fractional shares, acquiring all 100 shares lets you **Un-fractionalize**
-    (final-claim before pull) to recover the bond unit and then extinguish.
+  - If the bond was split into fractional shares, acquiring all 100 shares (100,000,000 raw units at the
+    default share count) lets you **Un-fractionalize** (final-claim before pull) to recover the bond unit and
+    then extinguish.
 
 ## Web panel flows
 
@@ -94,8 +106,15 @@ quick lookup (`/`) and the **Create** menu:
 | **Portfolio** | Your active borrowing positions (repay, recollateralize, extinguish), lending positions (bonds, shares, wraps, claimable settlements, un-fractionalize), open orders/offers/asks/lots/requests (cancel), cost basis, P&L, and wallet activity |
 | **Search** | Look up any bond asset, share token, wrap receipt, offer, or box id, with on-chain origin verification and settlement history |
 
-Every write action in the panel runs through a `/check` preview first — showing exact ERG/token deltas,
-fees, and warnings before anything is signed.
+Every write action in the panel runs through a `/check` preview first. The preview shows exact ERG and
+token deltas, fees, and warnings before anything is signed.
+
+The **ERG/USD oracle** is refreshed often, and a refresh waits in the mempool for a block. While exactly one
+refresh is pending, the panel shows the oracle as **refreshing** at the new price, and quotes and cover
+checks use that price. A write that reads the oracle is sent at once only when miners are sure to include
+the refresh first. Otherwise the client answers `held` and sends the write once the refresh confirms,
+checking its quote again first. A held write is kept in memory only: restarting the client drops it.
+Two competing refreshes pause oracle writes until the next block.
 
 ### Creating positions (**Create** menu)
 
@@ -105,8 +124,18 @@ fees, and warnings before anything is signed.
 | **Lend** | `LendOffer` | Standing liquidity box with a yield curve (up to 20 points), collateral floor, oracle-age limit, and optional automatic delivery into a fractional or Selective/Dutch share mint |
 | **Sell a bond** | `SaleOrder` / `PricedAsk` | Lists a circulating bond unit or share lot on the secondary market at a fixed price or yield curve, supporting partial fills on shares |
 | **Sale auction** | `LotAuction` | Sells a basket of collateral tokens (and ERG on a SigUSD lot) whole at a linear falling price from opening to floor |
-| **Split into shares** | `FractionalMint` / `DutchAuctionMint` | Locks one bond unit to mint 100,000,000 fungible shares backed by a `FractionalVault` or `DutchAuctionVault` |
-| **Wrap an NFT** | `WrapMint` → `WrapVault` | Wraps a single token (such as a LithosDex liquidity position NFT) into a clean 1-unit receipt safe to pledge as bond collateral, with an unwrap path that burns all 3 receipt units |
+| **Split into shares** | `FractionalMint` / `DutchAuctionMint` | Locks one bond unit to mint fungible shares (100,000,000 by default) backed by a `FractionalVault` or `DutchAuctionVault` |
+| **Wrap an NFT** | `WrapMint` → `WrapVault` | Wraps a single token (such as a LithosDex liquidity position NFT) into a clean 1-unit receipt safe to pledge as bond collateral, with an unwrap path that burns all 3 receipt units. Costs about 0.038 ERG: two box minimums, a 0.03 ERG refresh reserve, a 0.005 ERG mint fee and the miner fee |
+
+Three of these actions carry a cost or an outcome that is easy to miss:
+
+- **An ask's closing fee.** An ask box holds 0.001 ERG plus its refund fee. When the ask fills in full, that
+  ERG goes to the buyer or to the batcher that fills it, not back to you. An ERG ask priced at or under that
+  amount pays you nothing.
+- **Dutch shares on a SigUSD bond.** A Dutch vault auctions everything that is not SigUSD after a
+  liquidation. That includes the 0.001 ERG every box holds, so a SigUSD Dutch vault always runs an auction.
+- **Wrap requests from older clients.** The `WrapMint` contract changed in 1.0.9. A wrap request posted by a
+  1.0.9 beta client uses the old contract, which this client does not track. Post wraps from 1.0.9 or later.
 
 ### Fractional and Dutch share vaults
 
@@ -130,10 +159,12 @@ Splitting a bond unit mints `N` circulating shares (`100,000,000` by default) to
 ### Script disclosure (`zcs1`)
 
 ZC contracts commit to party addresses (borrower, offer owner, seller) by their 32-byte Blake2b256 script
-hash. When the client posts a ZC box whose named party script is not already present in an input or output
-of the transaction, it attaches the script in context variable `64` of `INPUTS(0)` so trackers and batchers
-can resolve it in one lookup. Boxes whose named script was never disclosed cannot be refunded or matched by
-batchers and are skipped.
+hash. A transaction discloses a named script when one of its outputs carries that script. If no output
+carries it, the client attaches the script in context variable `64` of `INPUTS(0)`. Inputs do not count:
+the node lists a pending transaction's inputs without their scripts, so only an output or variable `64`
+shows the script while the transaction waits in the mempool. Trackers and batchers then resolve the script
+in one lookup. Boxes whose named script was never disclosed cannot be refunded or matched by batchers and
+are skipped.
 
 ## Automatic batching and collateral arbitrage
 
@@ -141,13 +172,13 @@ Your Lithos client tracks every open ZC box in real time from the blocks your no
 overlay for reads) and runs two automated revenue engines on top of it:
 
 1. **ZC Standard batching (`batching.sigmafi`):**
-   - **Self-funded — never spends your wallet boxes.** Every transaction balances protocol inputs to
+   - **Self-funded.** Batching never spends your wallet boxes. Every transaction balances protocol inputs to
      protocol outputs plus a reward output (less the 0.001 ERG miner fee on broadcasts).
    - **Actions executed:**
      - **Offer matches:** Runs the deterministic `zcs1` matcher across ERG and SigUSD markets, chaining an
        offer's continuation box across multiple orders or asks in the same block.
      - **Packed liquidations, expiry refunds and refreshes:** Packs up to 20 independent pieces into one
-       transaction — matured and early-oracle bond liquidations (subject to `minBatchingFeeNanoErg`, default
+       transaction: matured and early-oracle bond liquidations (subject to `minBatchingFeeNanoErg`, default
        0.05 ERG), expired orders/offers/asks/lots, and paid storage-rent refreshes on aged vaults (subject to
        `minActionFeeNanoErg`, default 0.002 ERG). Aged bond refreshes are stamped 60 blocks back and packed
        separately per EIP-39.
@@ -158,22 +189,34 @@ overlay for reads) and runs two automated revenue engines on top of it:
      uncontested work is also broadcast to the mempool. Statistics attribute all ZC batching revenue under
      **SigmaFi** (`sigmafi`).
 
-2. **ZC collateral arbitrage (`batching.arb.zcEnabled`):**
-   - **Candidate-only — never broadcast.** Runs inside the arb stage right after the DEX and ZC batchers on
-     your existing arb stake box (so it can even arbitrage a `DutchAuctionVault` auction opened by `ZcBatcher`
-     in the same block).
+2. **ZC collateral arbitrage in your own blocks (`batching.arb.zcEnabled`):**
+   - Runs inside the arb stage right after the DEX and ZC batchers, on your existing arb stake box. It can
+     even arbitrage a `DutchAuctionVault` auction that `ZcBatcher` opened in the same block.
    - Evaluates **Lot Auctions**, **Dutch Auction Vaults** (state 1 floor and state 4 excess), and
-     **non-priced Sale Orders** across both ERG and SigUSD markets (acquiring SigUSD via AMM first when needed,
-     buying the ZC box, and atomically liquidating priced collateral tokens through 1-hop or 2-hop ErgoDEX and
-     LithosDex AMM pools in the same block).
+     **non-priced Sale Orders** across both ERG and SigUSD markets. A bundle acquires SigUSD through a pool
+     first when needed, buys the ZC box, and sells the priced collateral tokens through 1-hop or 2-hop ErgoDEX
+     and LithosDex pools in the same block.
    - **Strict profit & stake safety:** Every bundle re-verifies on the signed outputs that the exact arb stake
      returns whole with zero tokens and that net ERG profit clears `batching.arb.zcMinProfitNanoErg` (default
      0.001 ERG).
-   - **Collateral pricing scope in 1.0.9:** Only normal AMM-traded fungible tokens are priced; unpriced tokens
-     (including ZC bond tokens, share tokens, and wrapped NFTs) are valued at **0 ERG** and swept to your
-     wallet (with the 0.001 ERG box minimum deducted up front from profit) only if the remaining priced
-     collateral still confirms net profit.
-   - Statistics attribute ZC collateral arbitrage profits under **Arb** (`arb`).
+   - **Collateral pricing scope in 1.0.9:** Pool-traded fungible tokens are priced. SigUSD is priced at what
+     the SigmaUSD bank pays on a redeem when the bank can take the amount, and by the pools past that.
+     Unpriced tokens (including ZC bond tokens, share tokens, and wrapped NFTs) are valued at **0 ERG**. They
+     are swept to your wallet, with the 0.001 ERG box minimum deducted from profit, only if the priced
+     collateral still leaves a net profit.
+3. **ZC collateral arbitrage in any block (`batching.sigmafi.collateralArb`):**
+   - Your client also broadcasts a purchase to the mempool, so it can buy in blocks other miners find. It
+     needs `batching.sigmafi.broadcast = true`.
+   - Each purchase is one transaction: the ZC box, the sale of its collateral through one ErgoDEX or LithosDex
+     ERG pool, and the ERG from your node wallet that pays for it. The transaction lands whole or not at all,
+     so your wallet never holds the collateral.
+   - Only the ERG market qualifies. SigUSD markets, sales that need two pools and baskets of several priced
+     tokens stay in your own blocks.
+   - A purchase is sent only when its net profit is at least `minReturnPercent` of the ERG it pays out
+     (default 10%) and at least `minProfitNanoErg` (default 0.01 ERG). One transaction takes at most
+     `maxErgIn` from your wallet (default 10 ERG).
+
+Statistics attribute ZC collateral arbitrage profits, from both paths, under **Arb** (`arb`).
 
 ## Next steps
 

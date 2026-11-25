@@ -3,7 +3,7 @@ import Link from '@docusaurus/Link';
 import * as api from './api';
 import { zc } from './store';
 import { askInfo, offerInfo } from './market';
-import { DAY, coverage, liquidationPrice, lotPrice } from './math';
+import { DAY, coverage, liquidationPrice, lotPrice, shareCount } from './math';
 import { BondMark, Button, Coin, Cover, Empty, Label, Seg, Tag, Tip, Token, tokenTitle, tokenPool } from './ui';
 import { pct, amt, amtU, days, dateAt, num, short, compact, blocksShort } from './format';
 import { AddCollateral, Callout, Cancel, Claim, Extinguish, Repay, Wrap, WriteConfirm } from './modals';
@@ -189,7 +189,7 @@ export default function Portfolio({ st }) {
       const canPull = p.actions?.pull?.enabled || p.status === 'pullNeeded';
       const canLiquidate = p.actions?.liquidate?.enabled || p.status === 'maturedUnpaid' || p.status === 'matured';
       const canExtinguish = p.actions?.extinguish?.enabled || (p.borrowedByMe && p.kind === 'unit' && (p.status === 'live' || p.status === 'maturedUnpaid'));
-      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind={p.kind} size={34} bond={b} units={p.units} oracle={oracle} />} title={<>{p.kind === 'shares' ? `${num(frac * 100, 2, 0)} shares · ${b.market}` : `${b.market} bond`}{p.borrowedByMe && <> <Tag tone="ask">Your loan</Tag></>}</>} sub={`${short(b.id)}${b.vault ? ` · ${b.vault}` : ''}`}
+      return <Row key={p.id} href={`${ROOT}/bond?id=${p.id}`} mark={<BondMark kind={p.kind} size={34} bond={b} units={p.units} count={shareCount(p)} oracle={oracle} />} title={<>{p.kind === 'shares' ? `${num(frac * 100, 2, 0)} shares · ${b.market}` : `${b.market} bond`}{p.borrowedByMe && <> <Tag tone="ask">Your loan</Tag></>}</>} sub={`${short(b.id)}${b.vault ? ` · ${b.vault}` : ''}`}
         stats={[
           ['Repays', x.face > 0 ? `${amt(x.face, b.market)} ${b.market}` : '—', null, x.paid != null ? `paid ${amt(x.paid, b.market)} · ${pct(x.entry)} entry` : 'cost unpriced'],
           ['Matures', b.maturity ? dateAt(b.maturity) : '—', null, b.maturity > h ? `${days(b.maturity - h)} left` : 'matured'],
@@ -230,7 +230,7 @@ export default function Portfolio({ st }) {
     {tab === 'open' && (open.length ? <div className={s.posList}>{open.map(x => {
       if (x.type === 'ask') {
         const i = askInfo(x.a, st);
-        return <Row key={x.a.id} href={`${ROOT}/bond?id=${x.a.id}`} mark={<BondMark kind={x.a.kind} size={34} bond={x.a.kind === 'order' ? x.a : x.a.bond} order={x.a.kind === 'order' ? x.a : null} units={x.a.units} oracle={oracle} />} title={x.a.kind === 'order' ? 'Borrow order' : x.a.kind === 'shares' ? 'Share ask' : 'Bond ask'} sub={`${x.a.market} · ${pricingName(x.a)} · expires ${dateAt(x.a.expiry)}${x.a.pending ? ' · pending' : ''}`}
+        return <Row key={x.a.id} href={`${ROOT}/bond?id=${x.a.id}`} mark={<BondMark kind={x.a.kind} size={34} bond={x.a.kind === 'order' ? x.a : x.a.bond} order={x.a.kind === 'order' ? x.a : null} units={x.a.units} count={shareCount(x.a)} oracle={oracle} />} title={x.a.kind === 'order' ? 'Borrow order' : x.a.kind === 'shares' ? 'Share ask' : 'Bond ask'} sub={`${x.a.market} · ${pricingName(x.a)} · expires ${dateAt(x.a.expiry)}${x.a.pending ? ' · pending' : ''}`}
           stats={[[x.a.pricing === 'window' ? 'Best APR' : 'APR now', pct(i.q?.yield), 'ask'], ['Curve', <AskSpark ask={x.a} h={h} w={80} height={18} />], [x.a.kind === 'order' ? 'You receive' : 'Price', i.q ? `${amt(i.q.cost, x.a.market)} ${x.a.market}` : '—'], ['Status', x.a.pending ? 'Pending' : i.usable ? 'Resting' : i.reason, x.a.pending ? 'warn' : i.usable ? 'bid' : 'warn']]}
           actions={<Button size="sm" variant="ghost" onClick={() => setModal({ type: 'cancel', id: x.a.id })}>Cancel</Button>} />;
       }

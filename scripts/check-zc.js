@@ -51,6 +51,14 @@ near(m.lotPrice(lot, 0), 100); near(m.lotPrice(lot, 40), 70); near(m.lotPrice(lo
 const v1 = m.vaultAuction({ state: 1, repayment: 1000, openBps: 10000, floorBps: 9000, length: 720, expiry: 2160, start: 0, currency: 100 }, 360);
 near(v1.target, 950); near(v1.pay, 850);
 near(m.vaultAuction({ state: 4, repayment: 1000, openBps: 2000, length: 720, start: 0 }, 360).price, 100);
+// An excess auction is done once a buy, landing at h + 1, would be past its length.
+assert.strictEqual(m.vaultAuction({ state: 4, repayment: 1000, openBps: 2000, length: 720, start: 0 }, 718).done, false);
+assert.strictEqual(m.vaultAuction({ state: 4, repayment: 1000, openBps: 2000, length: 720, start: 0 }, 719).done, true);
+
+// Shares: the vault's own count, the zcs1 default only when the record has none.
+near(m.shareFrac({ kind: 'shares', units: 125000000, shares: { shareCount: '250000000' } }), 0.5);
+near(m.shareFrac({ kind: 'shares', units: 25000000 }), 0.25);
+near(m.shareFrac({ kind: 'unit', units: 1 }), 1);
 
 // Grid snapping: ties go later, nearer than one step keeps its height.
 assert.strictEqual(m.snapMaturity(1743200, 1700000), 1749600);

@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import Link from '@docusaurus/Link';
 import { useLookup, useMatches } from './store';
 import { askInfo, bondOf } from './market';
-import { DAY, SHARES, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, twoPointAt } from './math';
+import { DAY, shareFrac, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, twoPointAt, shareCount } from './math';
 import Chart, { niceDomain } from './Chart';
 import { CurveEditor, TimeEditor } from './editors';
 import { formatMetricTick, metricMargin, metricOptions } from './StudioMarketChart';
@@ -93,7 +93,7 @@ function Terms({ st, hit }) {
   const canUnfrac = !ask && !!(lendPos && lendPos.kind === 'shares' && (lendPos.status === 'live' || lendPos.status === 'maturedUnpaid') && lendPos.actions?.claim?.enabled);
   const canExtinguish = !ask && isMyLoan && bond.state === 'live' && holdsUnit;
   const canRepay = !ask && isMyLoan && bond.state === 'live' && (borrowPos?.actions?.repay ? !!borrowPos.actions.repay.enabled : bond.maturity > h + 1);
-  const frac = ask?.kind === 'shares' ? ask.units / SHARES : pos?.kind === 'shares' ? pos.units / SHARES : 1;
+  const frac = ask?.kind === 'shares' ? shareFrac(ask) : pos?.kind === 'shares' ? shareFrac(pos) : 1;
   const face = (bond.repayment || 0) * frac;
   const D = isOrder
     ? (ask.mode === 'fixed' ? ask.maturity - h : ask.mode === 'term' ? ask.duration : null)
@@ -123,7 +123,7 @@ function Terms({ st, hit }) {
   const facts = termFacts({ st, bond, ask, isOrder, market, frac, face, q: info?.q });
 
   return <>
-    <Hero mark={<HoloMark size={72} verified={checks.every(c => c[1])}><BondMark kind={kindMark} size={72} bond={bond} order={isOrder ? ask : null} units={ask?.units ?? pos?.units} oracle={oraclePrice} /></HoloMark>}
+    <Hero mark={<HoloMark size={72} verified={checks.every(c => c[1])}><BondMark kind={kindMark} size={72} bond={bond} order={isOrder ? ask : null} units={ask?.units ?? pos?.units} count={shareCount(ask ?? pos)} oracle={oraclePrice} /></HoloMark>}
       title={title} sub={market} id={bond.id} stats={facts.stats}
       tags={<>{ask && <Tag tone={info.ok ? 'bid' : 'warn'}>{ask.pending ? 'Pending' : info.ok ? 'Tradable' : info.reason}</Tag>}{ask && <Tag tone="line">{pricingName(ask)}</Tag>}{!ask && bond.state && bond.state !== 'live' && <Tag tone={bond.state === 'repaid' ? 'bid' : 'warn'}>{bond.state}</Tag>}{isMyLoan && !isOrder && <Tag tone={ask ? 'bid' : 'ask'}>Your loan</Tag>}{(isMyAsk || (!ask && !isMyLoan && hit.mine)) && <Tag tone="ask">Yours</Tag>}</>}>
       <Lifecycle bond={bond} ask={ask} isOrder={isOrder} done={facts.done} D={D} />

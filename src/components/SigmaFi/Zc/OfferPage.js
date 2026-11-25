@@ -5,7 +5,7 @@ import Link from '@docusaurus/Link';
 import { useLookup, useMatches } from './store';
 import { fromMarket } from './adapter';
 import { offerInfo } from './market';
-import { DAY, offerYieldAt, validCurve } from './math';
+import { DAY, offerYieldAt, validCurve, shareCount } from './math';
 import { offerPnl, signed, tone, PNL_HELP } from './pnl';
 import { CurveEditor } from './editors';
 import { BondMark, Button, Cover, Empty, Hero, HoloMark, Icon, Tag, Dur, When, Label } from './ui';
@@ -133,7 +133,7 @@ function OfferTerms({ st, offer, lookup }) {
           <div className={s.useBar} title={`${num(perf.used, 1)}% of the funded capital is in bonds`}><i style={{ width: `${Math.min(100, perf.used)}%` }} /></div>
           {perf.rows.length ? <div className={s.tableWrap}><table className={s.table}><thead><tr><th>Bought</th><th className={s.r}>Paid</th><th className={s.r}>Entry APR</th><th className={s.r}>Value now</th><th className={s.r}>P&L</th><th className={s.r}>Matures</th></tr></thead><tbody>
             {perf.rows.map(({ p, x }) => <tr key={p.id} onClick={() => go(`${ROOT}/bond?id=${p.id}`)}>
-              <td><div className={s.typeCell}><BondMark kind={p.kind} size={24} bond={p.bond} units={p.units} oracle={st.oracle.price} /><span>{p.kind === 'shares' ? 'Shares' : 'Bond'} <span className={`${s.mono} ${s.dim}`}>{p.bond.id.slice(0, 6)}</span><small><When h={x.at} /></small></span></div></td>
+              <td><div className={s.typeCell}><BondMark kind={p.kind} size={24} bond={p.bond} units={p.units} count={shareCount(p)} oracle={st.oracle.price} /><span>{p.kind === 'shares' ? 'Shares' : 'Bond'} <span className={`${s.mono} ${s.dim}`}>{p.bond.id.slice(0, 6)}</span><small><When h={x.at} /></small></span></div></td>
               <td className={`${s.r} ${s.mono}`}>{x.paid != null ? amt(x.paid, m) : '—'}</td>
               <td className={`${s.r} ${s.mono}`}>{pct(x.entry)}</td>
               <td className={`${s.r} ${s.mono}`}>{x.value == null ? '—' : amt(x.value, m)}</td>

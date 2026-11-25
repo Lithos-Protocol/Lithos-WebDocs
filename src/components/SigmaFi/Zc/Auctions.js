@@ -70,9 +70,9 @@ export default function Auctions({ st }) {
     <div className={s.sectionTitle}><span className={`${s.sectionIcon} ${s.sectionIconWarn}`}><Icon name="shield" size={15} /></span><h2>Liquidation auctions</h2><b className={s.sectionCount}>{vaults.length}</b><span>Collateral from liquidated bonds held as Selective or Dutch shares</span></div>
     {vaults.length ? <div className={s.cards}>{vaults.map(v => {
       const fallback = vaultAuction(v, h);
-      const pay = v.quote?.pay ?? fallback.pay;
-      const bps = v.quote?.bps ?? fallback.bps;
       const done = v.quote?.done ?? fallback.done;
+      const pay = v.quote?.pay ?? (done ? null : fallback.pay);
+      const bps = v.quote?.bps ?? fallback.bps;
       const excess = v.state === 4;
       const pts = excess ? [{ x: v.start, y: v.openBps }, { x: v.start + v.length, y: 0 }] : [{ x: v.start, y: v.openBps }, { x: v.start + v.length, y: v.floorBps }, { x: v.start + v.expiry, y: v.floorBps }];
       return <article key={v.id} className={`${s.card} ${s.lot} ${excess ? '' : s.lotWarn}`}>

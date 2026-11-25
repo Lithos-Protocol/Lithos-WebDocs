@@ -519,6 +519,12 @@ const sidebar: SidebarsConfig = {
           label: "Reclaim the arb stake",
           className: "api-method post",
         },
+        {
+          type: "doc",
+          id: "lithosapi/resume-wallet-arb-stake",
+          label: "Resume arb after a reclaim",
+          className: "api-method post",
+        },
       ],
     },
     {

@@ -5,10 +5,11 @@
 const YEAR = 262800;           // one block-year at 2-minute blocks
 const GRID = 21600;            // zcs1 maturity grid, about 30 days
 const DAY = 720;               // blocks per day
-const SHARES = 100000000;      // zcs1 share count: 100 shares, 6 decimals
+const SHARES = 100000000;      // zcs1 default share count: 100 shares, 6 decimals
 const MIN_COVER = 125;         // the lowest liquidation ratio / collateral floor this UI accepts
 const DEFAULT_COVER = 150;
 const MIN_MATURITY = DAY;      // the default shortest maturity everywhere in the UI; 1 block is still valid
+const MAX_TOKENS = 30;         // the most distinct tokens one ZC box may hold as collateral
 const MAX_POINTS = 20;         // a lend offer's or window order's curve holds up to 20 points
 
 const DECIMALS = { ERG: 9, SigUSD: 2 };
@@ -95,7 +96,7 @@ function askQuote(ask, h, pick) {
       cost = Math.max(ask.principal, roundUp(priceForYield(face, quoted, d), market));
     }
   } else {
-    const frac = ask.kind === 'shares' ? ask.units / SHARES : 1;
+    const frac = shareFrac(ask);
     face = ask.bond.repayment * frac;
     if (ask.pricing === 'fixed') cost = ask.price;
     else {
@@ -191,7 +192,8 @@ function vaultAuction(v, h) {
   const elapsed = clamp(h - v.start, 0, v.length);
   if (v.state === 4) {
     const price = v.repayment * v.openBps / 10000 * (1 - elapsed / v.length);
-    return { price, pay: price, bps: v.openBps * (1 - elapsed / v.length), done: elapsed >= v.length };
+    // A buy lands at h + 1, so the last block a buy can land in is the one before start + length
+    return { price, pay: price, bps: v.openBps * (1 - elapsed / v.length), done: h + 1 >= v.start + v.length };
   }
   const bps = v.openBps - (v.openBps - v.floorBps) * elapsed / v.length;
   const target = v.repayment * bps / 10000;
@@ -293,8 +295,13 @@ function snapMaturity(target, h) {
 /* Default order expiry: 5,040 blocks, or half a fixed maturity's term if less. */
 const defaultExpiry = (h, maturity) => h + Math.min(5040, maturity ? Math.floor((maturity - h) / 2) : 5040);
 
+/* A shares record's raw unit count: the vault's `shareCount`, or the zcs1 default only when the record has none. */
+const shareCount = x => { const n = Number(x?.shares?.shareCount); return Number.isFinite(n) && n > 0 ? n : SHARES; };
+/* The part of a bond a holding or ask carries: 1 for a bond unit, its units over the share count for shares. */
+const shareFrac = x => (x?.kind === 'shares' ? x.units / shareCount(x) : 1);
+
 module.exports = {
-  YEAR, GRID, DAY, SHARES, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, MAX_POINTS, DECIMALS, TENOR_BINS,
+  YEAR, GRID, DAY, SHARES, shareCount, shareFrac, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, MAX_TOKENS, MAX_POINTS, DECIMALS, TENOR_BINS,
   clamp, curveAt, validCurve, offerYieldAt, windowYieldAt, twoPointAt, priceForYield, yieldForPrice,
   roundUp, roundDown, repaymentFor, askBlocks, askQuote, askPath, windowBest, windowCandidates, pickWindowMaturity,
   coverage, liquidationPrice, collateralFor, lotPrice, vaultAuction, bidEnvelope, askEnvelope, lineAt,

@@ -5,7 +5,7 @@ import React, { useMemo, useState } from 'react';
 import Link from '@docusaurus/Link';
 import { useMatches, useOrderbook } from './store';
 import { askInfo, bondOf, isBookRowRefreshingOnly, offerInfo } from './market';
-import { DAY, MIN_MATURITY, coverage, liquidationPrice, offerYieldAt, askQuote, lineAt } from './math';
+import { DAY, MIN_MATURITY, coverage, liquidationPrice, offerYieldAt, askQuote, lineAt, shareCount, shareFrac } from './math';
 import Chart, { niceDomain } from './Chart';
 import { BondMark, Button, Coin, Cover, Icon, NumIn, Seg, Tabs, Tag, Tip, Dur, When, Label } from './ui';
 import { pct, amt, amtU, days, num, short, compact, axisFromNow, axisDays, durLong, blocksShort, unit } from './format';
@@ -36,7 +36,7 @@ export function AskPanel({ ask, st, rb, onClose, onFund }) {
   const buyback = !!ask.borrowedByMe && ask.kind !== 'order' && !mine;
   return <div className={s.sideCard} aria-label="Selected ask">
     <div className={s.sideHead}>
-      <BondMark kind={kind} size={32} bond={bond} order={ask.kind === 'order' ? ask : null} units={ask.units} oracle={oraclePrice} />
+      <BondMark kind={kind} size={32} bond={bond} order={ask.kind === 'order' ? ask : null} units={ask.units} count={shareCount(ask)} oracle={oraclePrice} />
       <span><strong>{KIND[ask.kind]} · {m}</strong><small>{pricingName(ask)} · {short(ask.id)}</small></span>
       {buyback && <Tag tone="bid">Your loan</Tag>}
       <Tag tone={mine ? 'ask' : info.ok ? 'bid' : 'warn'}>{ask.pending ? 'Pending' : mine ? 'Yours' : info.ok ? 'Tradable' : info.reason}</Tag>
@@ -52,7 +52,7 @@ export function AskPanel({ ask, st, rb, onClose, onFund }) {
         <Row k="Claim if repaid" v={q ? amtU(q.face, m) : '—'} />
         <Row k="Gain before fees" v={q ? amtU(q.face - q.cost, m) : '—'} tone="bid" />
         <Row k="Matures" v={ask.pricing === 'window' ? <>{days(ask.window.min)}–{days(ask.window.max)} · variable</> : ask.kind === 'order' && ask.mode === 'term' ? <><Dur b={ask.duration} /> after the fill</> : <><When h={h + (q?.d || 0)} /> · <Dur b={q?.d || 0} /></>} tip="When the borrower repays. A window order lets the lender pick inside its window; a term order counts from the block it fills." />
-        {ask.kind === 'shares' && <Row k="Lot" v={`${num(ask.units / 1e6, 2, 0)} shares`} />}
+        {ask.kind === 'shares' && <Row k="Lot" v={`${num(shareFrac(ask) * 100, 2, 0)} shares`} />}
         {ask.kind === 'order' && <Row k="Fee reserve" v="0.05 ERG, returned" tip="A lender locks 0.05 ERG with the bond to pay for a liquidation if needed. It comes back at settlement." />}
       </div>
       <button className={s.sideSafety} onClick={() => setTab('risk')}><Icon name="shield" size={14} /><span>{bond?.rule === 'oracle' ? `${cov != null ? Math.round(cov) : '—'}% cover · liquidates under ${bond.ratio}%` : 'Maturity rule · no early trigger'}</span><strong className={info.ok ? s.bid : s.warn}>{!info.ok ? 'Paused' : guard ? 'Guard passing' : 'Unguarded'}</strong></button>

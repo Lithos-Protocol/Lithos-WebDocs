@@ -3,7 +3,7 @@ import Link from '@docusaurus/Link';
 import Chart, { niceDomain } from './Chart';
 import { useAsks, useCurves, useFills, useLookup, useOffers, useOrderbook } from './store';
 import { askInfo, bandFor, bestWindowAskAt, fixedAskDots, isBookRowActive, isBookRowRefreshingOnly, isOracleRefreshingOnly, nearestAskDot, offerInfo, visibleWindows, windowAskLine, windowYieldAtPoint, withSameMaturitySpread } from './market';
-import { DAY, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, offerYieldAt, curveAt, lineAt } from './math';
+import { DAY, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, offerYieldAt, curveAt, lineAt, shareCount } from './math';
 import { BondMark, Button, Check, Coin, Cover, Icon, Seg, Tag, Tip, Empty, Label, When } from './ui';
 import { pct, bp, amt, compact, days, ago, dateAt, num, axisDays, blocksShort, unit, durBoth } from './format';
 import { FundAsk } from './modals';
@@ -427,7 +427,7 @@ function Orders({ tab, setTab, sort, setSort, asksRes, offersRes, st, sel, follo
           const x = askInfo(a, st);
           const buyback = !!a.borrowedByMe && a.kind !== 'order' && !a.owner;
           return <tr key={a.id} className={`${x.usable ? '' : s.rowPaused} ${sel?.id === a.id ? s.sel : ''}`} onClick={() => onAsk(a.id)}>
-            <td><div className={s.typeCell}><BondMark kind={a.kind} size={28} bond={x.bond} order={a.kind === 'order' ? a : null} units={a.units} oracle={st.oracle.price} /><span>{KIND[a.kind]} <span className={`${s.mono} ${s.dim}`}>{a.id.slice(0, 6)}</span>{buyback && <> <Tag tone="bid">Your loan</Tag></>}<small>{pricingName(a)}{a.pending ? ' · pending' : ''}</small></span></div></td>
+            <td><div className={s.typeCell}><BondMark kind={a.kind} size={28} bond={x.bond} order={a.kind === 'order' ? a : null} units={a.units} count={shareCount(a)} oracle={st.oracle.price} /><span>{KIND[a.kind]} <span className={`${s.mono} ${s.dim}`}>{a.id.slice(0, 6)}</span>{buyback && <> <Tag tone="bid">Your loan</Tag></>}<small>{pricingName(a)}{a.pending ? ' · pending' : ''}</small></span></div></td>
             <td className={`${s.r} ${s.mono} ${s.bid}`}>{pct(x.q?.yield)}{a.pricing === 'window' && <small className={s.dim}> max</small>}</td>
             <td><AskSpark ask={a} h={st.height} w={56} /></td>
             <td className={`${s.r} ${s.mono} ${s.colOpt}`}>{x.q ? num(x.q.pct, 2) : '—'}</td>

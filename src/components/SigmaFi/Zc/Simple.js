@@ -12,7 +12,7 @@ import {
   fromErg,
   fromMarket,
 } from './adapter';
-import { DAY, YEAR, SHARES, DEFAULT_COVER, MIN_MATURITY, repaymentFor, collateralFor, liquidationPrice, snapMaturity, lineAt, roundUp, roundDown, priceForYield, yieldForPrice, coverage, offerYieldAt } from './math';
+import { DAY, YEAR, shareFrac, DEFAULT_COVER, MIN_MATURITY, repaymentFor, collateralFor, liquidationPrice, snapMaturity, lineAt, roundUp, roundDown, priceForYield, yieldForPrice, coverage, offerYieldAt, shareCount } from './math';
 import Chart, { niceDomain } from './Chart';
 import { BondMark, Button, Coin, Icon, NumIn, Tip, Label, Dur, When } from './ui';
 import { pct, amt, amtU, days, dateAt, num, compact, axisDays, durLong, unit, short } from './format';
@@ -75,7 +75,7 @@ export default function Simple({ st, modeSwitch, onAdvanced }) {
     [st.positions, market, h],
   );
   const pos = held.find(p => p.id === pid) || held[0];
-  const pFrac = pos ? (pos.kind === 'shares' ? pos.units / SHARES : 1) : 1;
+  const pFrac = pos ? shareFrac(pos) : 1;
   const pFace = pos ? pos.bond.repayment * pFrac : null, pD = pos ? pos.bond.maturity - h : null;
   const pBid = pos && pD != null ? lineAt(rb.bidLine, pD) : null;
   const pGet = pos && pBid != null ? priceForYield(pFace, pBid, pD) : null;
@@ -250,7 +250,7 @@ export default function Simple({ st, modeSwitch, onAdvanced }) {
             <div className={s.simpleBlockHead}><div><span className={s.eyebrow}>{market} market</span><h2>{side === 'lend' ? 'Asks to explore' : side === 'borrow' ? 'Lenders posting terms' : 'Buyers for your bonds'}</h2></div></div>
             <p>{side === 'lend' ? `The best APRs maturing within ${durLong(T)} at cover ≥ ${cover}%. Each keeps its own borrower and collateral.` : side === 'borrow' ? `Lend offers that accept a ${durLong(D)} loan at cover ≥ ${cover}%. Your collateral and APR still have to clear each one.` : 'Lend offers buy resale bonds that clear their curve. Each offer has its own maturities and cover floor.'}</p>
             {side === 'lend' && exploreAsks.map(a => <Link key={a.id} className={s.simpleQuote} to={`${ROOT}/bond?id=${a.id}`}>
-              <BondMark kind={a.kind} size={30} bond={a.kind === 'order' ? a : a.bond} order={a.kind === 'order' ? a : null} units={a.units} oracle={oraclePrice} />
+              <BondMark kind={a.kind} size={30} bond={a.kind === 'order' ? a : a.bond} order={a.kind === 'order' ? a : null} units={a.units} count={shareCount(a)} oracle={oraclePrice} />
               <span><strong>{market} · {dateAt(h + a.q.d, h, { month: 'long' })}</strong><small>{KIND[a.kind]}{a.borrowedByMe && a.kind !== 'order' ? ' · Your loan' : ''} · {days(a.q.d)} · {a.cov != null ? `${Math.round(a.cov)}% cover` : 'Maturity rule'} · {amtU(a.q.cost, market)}</small></span>
               <span><strong>{pct(a.q.yield)}</strong><small>Asking APR</small></span><Icon name="chevron" size={15} />
             </Link>)}
@@ -279,9 +279,9 @@ export default function Simple({ st, modeSwitch, onAdvanced }) {
             <label className={s.simpleNumLabel} htmlFor="zc-simple-sell">I want to sell</label>
             <select id="zc-simple-sell" className={s.simpleSelect} value={pos?.id || ''} onChange={e => setPid(e.target.value)} disabled={!held.length}>
               {!held.length && <option value="">{st.hasKey ? `No live ${market} bonds in your wallet` : 'Enter API key in Settings to load wallet'}</option>}
-              {held.map(p => <option key={p.id} value={p.id}>{p.kind === 'shares' ? `${num((p.units / SHARES) * 100, 2, 0)} shares` : 'Bond unit'} · {short(p.bond.id)} · {days(p.bond.maturity - h)}</option>)}
+              {held.map(p => <option key={p.id} value={p.id}>{p.kind === 'shares' ? `${num(shareFrac(p) * 100, 2, 0)} shares` : 'Bond unit'} · {short(p.bond.id)} · {days(p.bond.maturity - h)}</option>)}
             </select>
-            {pos ? <div className={s.simpleHolding}><BondMark kind={pos.kind} size={30} bond={pos.bond} units={pos.units} oracle={oraclePrice} /><div><strong>{pos.kind === 'shares' ? `${num(pFrac * 100, 2, 0)} of 100 shares` : '1 whole bond'}{pos.borrowedByMe ? ' · Your loan' : ''}</strong><small>Repays {amtU(pFace, market)} on <When h={pos.bond.maturity} /> · <Dur b={pD} long /> left</small><small>{pos.borrowedByMe && pos.kind === 'unit' ? 'You borrowed for this bond — extinguish it in Portfolio to unlock collateral directly.' : pos.bond.rule === 'oracle' ? `${Math.round(pos.bond.cov ?? coverage(pos.bond.collateral, pos.bond.repayment, market, oraclePrice))}% cover · liquidates under ${pos.bond.ratio}%` : 'Maturity rule'}</small></div></div>
+            {pos ? <div className={s.simpleHolding}><BondMark kind={pos.kind} size={30} bond={pos.bond} units={pos.units} count={shareCount(pos)} oracle={oraclePrice} /><div><strong>{pos.kind === 'shares' ? `${num(pFrac * 100, 2, 0)} of 100 shares` : '1 whole bond'}{pos.borrowedByMe ? ' · Your loan' : ''}</strong><small>Repays {amtU(pFace, market)} on <When h={pos.bond.maturity} /> · <Dur b={pD} long /> left</small><small>{pos.borrowedByMe && pos.kind === 'unit' ? 'You borrowed for this bond — extinguish it in Portfolio to unlock collateral directly.' : pos.bond.rule === 'oracle' ? `${Math.round(pos.bond.cov ?? coverage(pos.bond.collateral, pos.bond.repayment, market, oraclePrice))}% cover · liquidates under ${pos.bond.ratio}%` : 'Maturity rule'}</small></div></div>
               : <p className={s.simpleHelp}>Live bonds and shares you hold in {market} appear here. Settled ones are claimed from the portfolio.</p>}
           </>}
 

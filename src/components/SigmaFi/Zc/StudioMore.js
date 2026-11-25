@@ -8,7 +8,7 @@ import {
   buildLotBody,
   fromErg,
 } from './adapter';
-import { DAY, DEFAULT_COVER, MIN_COVER, SHARES, YEAR, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, offerYieldAt, roundUp, twoPointAt } from './math';
+import { DAY, DEFAULT_COVER, MIN_COVER, YEAR, shareCount, shareFrac, coverage, liquidationPrice, priceForYield, yieldForPrice, lineAt, offerYieldAt, roundUp, twoPointAt } from './math';
 import Chart, { niceDomain } from './Chart';
 import { paidOf, signed, tone } from './pnl';
 import { ScheduleEditor, TimeEditor } from './editors';
@@ -21,13 +21,13 @@ import { ROOT, useNav, useOutside } from './Shell';
 import { bestAskNear } from './market';
 import s from './zc.module.css';
 
-const posLabel = p => `${p.kind === 'shares' ? `${num((p.units / SHARES) * 100, 2, 0)} shares` : 'Bond unit'} · ${p.bond.market} · ${short(p.bond.id)}`;
+const posLabel = p => `${p.kind === 'shares' ? `${num(shareFrac(p) * 100, 2, 0)} shares` : 'Bond unit'} · ${p.bond.market} · ${short(p.bond.id)}`;
 
 function PositionPicker({ list, value, onChange, st }) {
   if (!list.length) return <Empty icon="layers" title={st.hasKey ? 'Nothing to choose' : 'API key required'}>{st.hasKey ? 'Bonds you hold show up here.' : 'Set your API key in Settings to load bonds in your wallet.'}</Empty>;
   return <div className={s.picker}>{list.map(p => <button key={p.id} className={s.pickRow} aria-pressed={value === p.id} onClick={() => onChange(p.id)}>
     <BondMark kind={p.kind === 'shares' ? 'shares' : 'unit'} size={30} />
-    <span><strong>{posLabel(p)}</strong><small>Repays {amtU(p.bond.repayment * (p.kind === 'shares' ? p.units / SHARES : 1), p.bond.market)} · {when(p.bond.maturity)} ({days(Math.max(0, p.bond.maturity - st.height))})</small></span>
+    <span><strong>{posLabel(p)}</strong><small>Repays {amtU(p.bond.repayment * shareFrac(p), p.bond.market)} · {when(p.bond.maturity)} ({days(Math.max(0, p.bond.maturity - st.height))})</small></span>
     {p.bond.rule === 'oracle' ? <Cover value={p.bond.cov ?? coverage(p.bond.collateral, p.bond.repayment, p.bond.market, st.oracle.price)} ratio={p.bond.ratio} compact /> : <Tag>Maturity rule</Tag>}
   </button>)}</div>;
 }
@@ -42,7 +42,7 @@ function PositionSelect({ list, value, onChange, st }) {
   return <div className={s.menuWrap} ref={ref}>
     <button className={s.posSelect} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="listbox" aria-label="Choose the position to sell">
       <BondMark kind={kindOf(cur)} size={18} />
-      <span><strong>{cur.kind === 'shares' ? `${num((cur.units / SHARES) * 100, 2, 0)} shares` : 'Bond unit'}</strong><small>{short(cur.bond.id)}</small></span>
+      <span><strong>{cur.kind === 'shares' ? `${num(shareFrac(cur) * 100, 2, 0)} shares` : 'Bond unit'}</strong><small>{short(cur.bond.id)}</small></span>
       <b className={s.posSelectCount} title={`${list.length} positions you can sell`}>{list.length}</b>
       <Icon name="down" size={14} />
     </button>
@@ -50,7 +50,7 @@ function PositionSelect({ list, value, onChange, st }) {
       const cov = p.bond.rule === 'oracle' ? (p.bond.cov ?? coverage(p.bond.collateral, p.bond.repayment, p.bond.market, st.oracle.price)) : null;
       return <button key={p.id} role="option" aria-selected={p.id === value} onClick={() => { onChange(p.id); setOpen(false); }}>
         <BondMark kind={kindOf(p)} size={22} />
-        <span className={s.posOptText}><strong>{p.kind === 'shares' ? `${num((p.units / SHARES) * 100, 2, 0)} shares` : 'Bond unit'} · {p.bond.market} <em>{short(p.bond.id)}</em></strong><small>{amtU(p.bond.repayment * (p.kind === 'shares' ? p.units / SHARES : 1), p.bond.market)} · {when(p.bond.maturity)} · {days(Math.max(0, p.bond.maturity - st.height))}</small></span>
+        <span className={s.posOptText}><strong>{p.kind === 'shares' ? `${num(shareFrac(p) * 100, 2, 0)} shares` : 'Bond unit'} · {p.bond.market} <em>{short(p.bond.id)}</em></strong><small>{amtU(p.bond.repayment * shareFrac(p), p.bond.market)} · {when(p.bond.maturity)} · {days(Math.max(0, p.bond.maturity - st.height))}</small></span>
         {cov != null ? <b className={`${s.posOptCov} ${cov < p.bond.ratio ? s.bad : cov < p.bond.ratio + 25 ? s.warn : s.bid}`}>{Math.round(cov)}%</b> : <Tag>Maturity</Tag>}
       </button>;
     })}</div>}
@@ -136,8 +136,9 @@ function SellForm({ st, pos, list, setPid, match }) {
   const [graphMode, setGraphMode] = useState('order');
   const [confirm, setConfirm] = useState(false);
 
-  const units = pos.kind === 'shares' ? Math.round(Math.min(pos.units, ((share ?? (pos.units / SHARES) * 100) / 100) * SHARES)) : 1;
-  const face = b.repayment * (pos.kind === 'shares' ? units / SHARES : 1);
+  const count = shareCount(pos);
+  const units = pos.kind === 'shares' ? Math.round(Math.min(pos.units, ((share ?? shareFrac(pos) * 100) / 100) * count)) : 1;
+  const face = b.repayment * (pos.kind === 'shares' ? units / count : 1);
   const expiryH = h + Math.max(2, Math.round(expiryDays * DAY));
   const seedBid = match ? offerYieldAt(match, D0) : lineAt(eligibleBidLine, D0);
   const start = Math.round(seedBid ?? 800);
@@ -146,7 +147,7 @@ function SellForm({ st, pos, list, setPid, match }) {
   const cost = pricing === 'yield' ? Math.max(floorP || 0, roundUp(priceForYield(face, tp.y0, D0), market)) : pricePct ? roundUp((face * pricePct) / 100, market) : null;
   const y = cost ? yieldForPrice(face, cost, D0) : null;
   const guardRatio = guard ?? ((b.ratio || 150) + 25);
-  const minFill = pos.kind === 'shares' ? (Number(pos.shares?.minLot) || Math.ceil(SHARES / Math.max(1, b.repayment * (market === 'ERG' ? 1e9 : 100)))) : 1;
+  const minFill = pos.kind === 'shares' ? (Number(pos.shares?.minLot) || Math.ceil(count / Math.max(1, b.repayment * (market === 'ERG' ? 1e9 : 100)))) : 1;
 
   const askBody = useMemo(() => {
     if (!cost || !h) return null;
@@ -200,7 +201,7 @@ function SellForm({ st, pos, list, setPid, match }) {
   const pnlEnd = endProceeds != null && basis != null ? endProceeds - basis : null;
   const [pnlView, setPnlView] = useState('stats');
   const life = Math.max(1, b.maturity - at0), heldPct = Math.min(100, Math.max(0, (heldNow / life) * 100));
-  const kindName = pos.kind === 'shares' ? `${num((pos.units / SHARES) * 100, 2, 0)} bond shares` : 'Bond unit';
+  const kindName = pos.kind === 'shares' ? `${num(shareFrac(pos) * 100, 2, 0)} bond shares` : 'Bond unit';
 
   const sellModeToggle = (
     <Seg
@@ -249,7 +250,7 @@ function SellForm({ st, pos, list, setPid, match }) {
       <Section title="Position" aside={list.length > 1 ? <PositionSelect list={list} value={pid} onChange={setPid} st={st} /> : null}>
         <div className={s.sellPos}>
           <div className={s.sellPosId}>
-            <HoloMark size={58}><BondMark kind={pos.kind === 'shares' ? 'shares' : 'unit'} size={58} bond={b} units={pos.units} oracle={st.oracle.price} /></HoloMark>
+            <HoloMark size={58}><BondMark kind={pos.kind === 'shares' ? 'shares' : 'unit'} size={58} bond={b} units={pos.units} count={shareCount(pos)} oracle={st.oracle.price} /></HoloMark>
             <div>
               <h3>{kindName}<span> · {market}</span></h3>
               <small className={s.mono}>{short(b.id)}</small>
@@ -267,7 +268,7 @@ function SellForm({ st, pos, list, setPid, match }) {
           <div className={s.heroStat_bid}><span>Held to maturity</span><strong>{basis != null ? signed(face - basis, v => amt(v, market)) : amt(face, market)}<small>{market}</small></strong><small>{basis != null ? `${signed(((face / basis) - 1) * 100, v => `${num(v, 2)}%`)} if repaid` : 'face value at maturity'}</small></div>
           <div className={s[`heroStat_${cov == null ? 'plain' : cov < b.ratio ? 'bad' : cov < b.ratio + 25 ? 'warn' : 'plain'}`] || s.heroStat_plain}><span>Cover</span>{cov == null ? <strong>Maturity</strong> : <strong>{Math.round(cov)}%</strong>}<small>{cov == null ? 'no early trigger' : `liquidates under ${b.ratio}%`}</small></div>
         </div>
-        {pos.kind === 'shares' && <div className={s.fields}><Field label="Shares to sell" hint={`You hold ${num((pos.units / SHARES) * 100, 2, 0)}${basis != null ? ` · cost ${amtU(basis, market)} for these` : ''}`}><NumIn value={share ?? (pos.units / SHARES) * 100} onChange={setShare} max={(pos.units / SHARES) * 100} suffix="of 100" /></Field></div>}
+        {pos.kind === 'shares' && <div className={s.fields}><Field label="Shares to sell" hint={`You hold ${num(shareFrac(pos) * 100, 2, 0)}${basis != null ? ` · cost ${amtU(basis, market)} for these` : ''}`}><NumIn value={share ?? shareFrac(pos) * 100} onChange={setShare} max={shareFrac(pos) * 100} suffix="of 100" /></Field></div>}
       </Section>
       <Section title="Price" sub={match ? `Matching offer ${short(match.id)}` : null} aside={<Seg label="Pricing" value={pricing} onChange={setPricing} options={[['yield', 'Moving APR'], ['fixed', 'Fixed price']]} />}>
         {pricing === 'yield' ? <>
@@ -372,7 +373,7 @@ function SellForm({ st, pos, list, setPid, match }) {
         <GuardStatus b={b} on={guardOn} ratio={guardRatio} cov={cov} st={st} onToggle={setGuardOn} onRatio={setGuard} />
         {pnlNow != null && <div className={`${s.ticketPnl} ${s[tone(pnlNow)] || ''}`}><span>P&L {pricing === 'yield' ? 'if it fills now' : 'on the sale'}</span><b>{signed(pnlNow, v => amt(v, market))} {market}</b><small>{signed((pnlNow / basis) * 100, v => `${num(v, 2)}%`)} on {amtU(basis, market)} cost</small></div>}
         {hitsCount > 0 ? <Callout tone="bid" icon="bolt">Sells now to {hitsCount} offer{hitsCount > 1 ? 's' : ''}.</Callout> : <Callout icon="clock">Rests until a bid meets it.</Callout>}
-        <Checks items={[cov != null && cov < b.ratio && ['no', 'This bond is under its ratio. Liquidating it pays you the collateral.']]} />
+        <Checks items={[cov != null && cov < b.ratio && ['no', 'This bond is under its ratio. Liquidating it pays you the collateral.'], ['note', 'On a full fill the ERG the ask box holds goes to the buyer or the batcher that fills it.']]} />
       </Ticket>
     </div>
     {confirm && askBody && <WriteConfirm
@@ -386,7 +387,7 @@ function SellForm({ st, pos, list, setPid, match }) {
       sendFn={limits => api.createAsk(limits ? { ...askBody, limits } : askBody)}
       hero={<Hero label={pricing === 'yield' ? 'Price now' : 'Fixed price'} value={amt(cost, market)} unit={market} sub={`Buyer earns ${pct(y)} · expires ${when(expiryH)}`} />}
       rows={[
-        ['Listing', pos.kind === 'shares' ? `${num((units / SHARES) * 100, 2, 0)} shares` : '1 bond unit'],
+        ['Listing', pos.kind === 'shares' ? `${num((units / count) * 100, 2, 0)} shares` : '1 bond unit'],
         ['Pricing', pricing === 'yield' ? `${pct(tp.y0)} → ${pct(tp.y1)}` : `${num((cost / face) * 100, 2)}% of face`],
         guardOn && b.rule === 'oracle' && ['Sale guard', `≥ ${guardRatio}% cover`],
       ]}
@@ -477,6 +478,7 @@ export function SharesStudio({ st, params }) {
           <button className={s.choice} aria-pressed={type === 'selective'} onClick={() => setType('selective')}><strong>Selective</strong><small>Auctions only items too thin to split (under 100 raw units). The rest is paid in kind.</small></button>
           <button className={s.choice} aria-pressed={type === 'dutch'} onClick={() => setType('dutch')}><strong>Dutch</strong><small>Always auctions the collateral for the repayment asset.</small></button>
         </div>
+        {type === 'dutch' && pos.bond.market === 'SigUSD' && <Callout icon="alert">On a SigUSD bond a Dutch vault always auctions the 0.001 ERG its box holds after a liquidation.</Callout>}
         <div className={s.fields}>
           <Field label="Opening" hint={sched.opening && rep ? `${amtU((sched.opening / 100) * rep, pos.bond.market)} of ${amtU(rep, pos.bond.market)}` : 'Of the repayment'}><NumIn value={sched.opening} onChange={v => set('opening', v)} suffix="%" placeholder="100" /></Field>
           <Field label="Floor" hint={sched.floor && rep ? `${amtU((sched.floor / 100) * rep, pos.bond.market)} · lend offers check this` : 'Lend offers check this'}><NumIn value={sched.floor} onChange={v => set('floor', v)} suffix="%" placeholder="90" /></Field>
@@ -636,7 +638,7 @@ export function WrapStudio({ st }) {
       </Section>
     </div>
     <div className={s.studioSide}>
-      <Ticket market="ERG" title="Custody wrap" hero="0.036" unit="ERG" heroSub="Mint fee, refresh reserve and miner fee"
+      <Ticket market="ERG" title="Custody wrap" hero="0.038" unit="ERG" heroSub="Mint fee, refresh reserve, box minimums and miner fee"
         cells={[['Receipt', 'ZCS-Wrap-…', '3 units minted'], ['Reserve', '0.03 ERG', 'about six years'], ['Unwrap', 'Any time', 'burns all 3 units'], ['Pool fees', 'Keep accruing', 'claim after unwrap']]}>
         <Callout icon="shield">A box holding the raw NFT lets whoever spends it drain the position. Orders, bonds, asks and lots take the receipt instead.</Callout>
       </Ticket>

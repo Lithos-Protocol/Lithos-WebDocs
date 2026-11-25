@@ -10,7 +10,7 @@ import {
   fromErg,
   fromMarket,
 } from './adapter';
-import { DAY, GRID, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, repaymentFor, priceForYield, yieldForPrice, windowBest, coverage, liquidationPrice, collateralFor, snapMaturity, curveAt, lineAt, fitTo, shapeCurve, offerYieldAt, roundDown, roundUp, twoPointAt } from './math';
+import { DAY, GRID, MAX_TOKENS, MIN_COVER, DEFAULT_COVER, MIN_MATURITY, repaymentFor, priceForYield, yieldForPrice, windowBest, coverage, liquidationPrice, collateralFor, snapMaturity, curveAt, lineAt, fitTo, shapeCurve, offerYieldAt, roundDown, roundUp, twoPointAt } from './math';
 import { combinedAskLine, windowAskLine } from './market';
 import Chart, { niceDomain } from './Chart';
 import { CurveEditor, TimeEditor } from './editors';
@@ -76,16 +76,17 @@ export function TokenPicker({ st, picked, setPicked, onWrap, filter = () => true
   const tokens = (st.wallet?.tokens || []).filter(t => t.amount > 0 && filter(t));
   if (!tokens.length) return <p className={s.dim}>{st.hasKey ? 'No other tokens in your wallet.' : 'Enter your API key in Settings to load wallet tokens.'}</p>;
   const has = id => picked.find(p => p.id === id);
+  const full = picked.length >= MAX_TOKENS;
   return <div className={s.picker}>{tokens.map(t => {
-    const p = has(t.id), raw = t.kind === 'provision';
-    return <div key={t.id} className={s.pickRow} aria-pressed={!!p} role="group" style={{ cursor: raw ? 'default' : 'pointer' }} onClick={() => { if (raw) return; setPicked(p ? picked.filter(x => x.id !== t.id) : [...picked, { ...t, amount: t.decimals === 0 && t.amount === 1 ? 1 : null }]); }}>
+    const p = has(t.id), raw = t.kind === 'provision', locked = raw || (!p && full);
+    return <div key={t.id} className={s.pickRow} aria-pressed={!!p} aria-disabled={locked && !raw} role="group" style={{ cursor: locked ? 'default' : 'pointer', opacity: !p && full && !raw ? 0.5 : undefined }} onClick={() => { if (locked) return; setPicked(p ? picked.filter(x => x.id !== t.id) : [...picked, { ...t, amount: t.decimals === 0 && t.amount === 1 ? 1 : null }]); }}>
       <TokenDot t={t} size={28} />
       <span><strong>{tokenTitle(t)}</strong><small>{raw ? `${t.pool} · must be wrapped` : t.kind === 'receipt' ? `${t.ticker} · ${tokenPool(t) || 'LithosDex'}` : `${num(t.amount, t.decimals ? 2 : 0, 0)} in wallet${t.unverified ? ' · unverified' : ''}`}</small></span>
       {raw ? <Button size="sm" variant="ghost" icon="wrap" onClick={e => { e.stopPropagation(); onWrap(t); }}>Wrap</Button>
         : p ? (t.decimals === 0 && t.amount === 1 ? <Tag tone="bid">Added</Tag> : <span onClick={e => e.stopPropagation()} style={{ width: 120 }}><NumIn value={p.amount} onChange={v => setPicked(picked.map(x => (x.id === t.id ? { ...x, amount: v } : x)))} max={t.amount} placeholder="Amount" /></span>)
           : <Icon name="plus" size={16} />}
     </div>;
-  })}</div>;
+  })}{full && <p className={s.dim}>{MAX_TOKENS} tokens at most: remove one to add another.</p>}</div>;
 }
 
 export default function Studio({ st, type, params }) {
@@ -868,6 +869,7 @@ function LendStudio({ st, params }) {
           <Field label="Falls over" hint={durAlt(delivLen)}><DurIn of="blocks" value={delivLen} onChange={v => setDelivLen(Math.max(1, v || 720))} aria-label="Falls over" /></Field>
           <Field label="Held until" hint={durAlt(delivExp)}><DurIn of="blocks" value={delivExp} onChange={v => setDelivExp(Math.max(delivLen, v || 2160))} aria-label="Held until" /></Field>
         </div>}
+        {delivery === 'dutch' && market === 'SigUSD' && <Callout icon="alert">On a SigUSD bond a Dutch vault always auctions the 0.001 ERG its box holds after a liquidation.</Callout>}
         {market === 'SigUSD' && <details style={{ marginTop: 10 }}><summary className={s.muted} style={{ cursor: 'pointer' }}>ERG budget · {num(ergFunding, 3, 0)} ERG funded ({num(rewardBudget, 3, 0)} ERG rewards)</summary><div className={s.fields} style={{ marginTop: 10 }}>
           <Field label="ERG funding" hint="Covers reserves + rewards + refund"><NumIn value={ergFunding} onChange={v => setErgFunding(v ?? 0.5)} suffix="ERG" /></Field>
           <Field label="Reward budget" hint="Paid proportionally to batchers"><NumIn value={rewardBudget} onChange={v => setRewardBudget(v ?? 0.2)} suffix="ERG" /></Field>

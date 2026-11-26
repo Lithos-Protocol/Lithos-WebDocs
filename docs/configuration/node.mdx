@@ -188,6 +188,18 @@ ergo.wallet.checkEIP27 = true
 The first validates consensus. The second handles payments made by the node wallet. Neither applies on
 testnet. The `ergo.conf` in [Setting up an Ergo node](../startup/ergo-node.mdx) already includes them.
 
+One node setting must stay off. Ergo node 6.0.8 has `ergo.node.storageRentCollection`, which ships off:
+
+```hocon title="ergo.conf"
+ergo.node.storageRentCollection = false
+```
+
+With it on, the node adds its own storage rent collection to every block it builds and pays it to the
+block's coinbase recipient. In a Lithos block that recipient is the lender, so rent the client did not
+collect itself leaves the pool. If a block you find carries such a collection, the client logs an error
+that names the block and this setting. How the client collects rent itself is in
+[Storage rent](./candidate.mdx#storage-rent).
+
 ## Next steps
 
 - [Stratum and difficulty](./stratum.mdx): connecting your mining software and choosing `diff`.

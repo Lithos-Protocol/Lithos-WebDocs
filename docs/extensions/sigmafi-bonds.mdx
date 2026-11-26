@@ -1,22 +1,28 @@
 ---
-sidebar_position: 2
-sidebar_label: SigmaFi bonds
+sidebar_position: 5
+sidebar_label: The Lithos client and panel
 tags:
   - extensions
-description: How SigmaFi ZC Standard bonds, yield-curve lend offers, secondary asks, share vaults, lot auctions and wraps work in the web panel, and how your client batches and arbitrages them.
+  - sigmafi
+description: How the Lithos client runs SigmaFi, with the web panel's views and flows, the limits on every ZC box, and how your client batches and arbitrages SigmaFi work.
 ---
 
-# SigmaFi bonds (ZC Standard)
+# SigmaFi on the Lithos client
 
 <span className="badge badge--info">Advanced</span>
 
-*Assumes you know Ergo's UTXO model and what a token is. Start with [Mining on Lithos](../tutorial-basics/mining-on-lithos.mdx) if not.*
+*Assumes you know Ergo's UTXO model and what a token is, and have read the [SigmaFi overview](../sigmafi/overview.mdx).*
 
 SigmaFi bonds are peer-to-peer zero-coupon loans on Ergo, backed by collateral. From 1.0.9, the Lithos
 client and web panel ship full support for the **SigmaFi ZC Standard** (`zcs1`) across two markets
 (**ERG** and **SigUSD**): fixed-term and yield-priced borrow orders, standing lend offers with yield
 curves, secondary bond and share asks, fractional and Selective/Dutch auction share vaults, collateral
 lot auctions, and token/NFT wraps.
+
+This page covers what the Lithos client and its web panel add: the panel's views, the limits the client
+enforces, and the batching and arbitrage your client runs. What each action means for a borrower, lender
+or trader is on [Borrowing](../sigmafi/borrowing.mdx), [Lending](../sigmafi/lending.mdx) and
+[Trading bonds and shares](../sigmafi/trading.mdx).
 
 The settings that control ZC tracking, automatic batching and ZC collateral arbitrage are in
 [Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations). The [API reference](/api)
@@ -222,4 +228,5 @@ Statistics attribute ZC collateral arbitrage profits, from both paths, under **A
 
 - [Batching and orders](../configuration/batching.mdx#sigmafi-bond-liquidations): configuring `sigmafi.zc`, `batching.sigmafi`, and `batching.arb.zc*`.
 - [Block packages](../configuration/candidate.mdx): the `sigmafi` and `arb` candidate sources.
-- [Difficulty forwards](./difficulty-forwards.mdx): the other extension.
+- [Building on the Lithos API](../sigmafi/api.mdx): scripting every panel action through `/sigmafi/zc`.
+- [ZC Standard contracts](../sigmafi/contracts.mdx): the contracts behind every box the panel shows.

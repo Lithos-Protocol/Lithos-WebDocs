@@ -94,16 +94,20 @@ counted in **Spendable**. **Arb stake** shows the address and the following:
 |---|---|
 | **Held here** | ERG and boxes at the arb address |
 | **In use** | The box cycles start from now, and the most one cycle puts in |
-| Status | **Active**, **Not funded**, **Paused until restart** after a reclaim, or **Arb off** |
+| Status | **Active**, **Not funded**, **Paused** after a reclaim, or **Arb off** |
 
 The client sends the stake there by itself, as
 [Funding the arb address](../configuration/batching.mdx#funding-the-arb-address) describes. You can also
 send ERG to the address from any wallet.
 
 Select **Reclaim** to send everything at the address back to your primary address, less the 0.001 ERG
-fee. Arbitrage then stops until the client restarts. If one of your blocks spends the stake before the
-reclaim confirms, the reclaim is refused and the stake is still at the address: select **Reclaim**
-again.
+fee. Arbitrage and its automatic funding then stop, and the status reads **Paused**. If one of your
+blocks spends the stake before the reclaim confirms, the reclaim is refused and the stake is still at
+the address: select **Reclaim** again.
+
+Select **Resume** to run arbitrage again without restarting the client. **Resume** appears while the
+status reads **Paused** and arbitrage is on in your config. The client refuses to resume until the
+reclaim has confirmed. A restart also resumes arbitrage.
 
 ## Next steps
 

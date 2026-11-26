@@ -52,10 +52,30 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "SigmaFi",
+      link: { type: "doc", id: "sigmafi/overview" },
+      items: [
+        { type: "doc", id: "sigmafi/borrowing" },
+        { type: "doc", id: "sigmafi/lending" },
+        { type: "doc", id: "sigmafi/trading" },
+        { type: "doc", id: "extensions/sigmafi-bonds", label: "The Lithos client and panel" },
+        {
+          type: "category",
+          label: "For developers",
+          items: [
+            { type: "doc", id: "sigmafi/contracts" },
+            { type: "doc", id: "sigmafi/offchain-standard" },
+            { type: "doc", id: "sigmafi/pricing" },
+            { type: "doc", id: "sigmafi/api" },
+          ],
+        },
+      ],
+    },
+    {
+      type: "category",
       label: "Extensions",
       items: [
         { type: "doc", id: "extensions/difficulty-forwards" },
-        { type: "doc", id: "extensions/sigmafi-bonds" },
       ],
     },
   ],

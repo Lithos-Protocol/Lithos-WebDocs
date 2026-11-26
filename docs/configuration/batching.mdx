@@ -77,6 +77,20 @@ These keys exist under both `batching.ergodex` and `batching.lithosdex`:
 `deniedPools` also exists on both as a list of pool NFT ids never to execute against. It defaults to
 empty and is **not validated at startup**. Ids are compared lowercased.
 
+`deniedOrders` exists on both as a list of order box ids never to fill, broadcast or hand to
+arbitrage. A scan drops them, so a denied order costs no build and logs nothing. Use it for an order no
+one can fill, which would otherwise be priced, refused and logged again every `skippedOrderTtlMs`. The
+following defaults ship:
+
+| Setting | Default |
+|---|---|
+| `batching.ergodex.deniedOrders` | `["84f59301ac4929d825c8bc0957c728f6f4a62a0da8cdd4f5ebc59f3f3aff09e7"]`, a Machina token/token grid whose ERG cannot cover the box a fill must leave |
+| `batching.lithosdex.deniedOrders` | `[]` |
+
+A list you set in `lithos.conf` replaces the shipped one, so keep the shipped entry when you add your
+own. An entry names one box. Once that order is filled or recreated, it has a new box id and is no
+longer denied.
+
 ## Choosing which orders a run executes
 
 Every fill moves the pool's price, so the order a run fills orders in changes what each one pays. One
@@ -236,7 +250,7 @@ executes every `zcs1` batchable action:
 - **Share and wrap mints**, **settlement pulls** into share vaults, and **paid storage-rent refreshes**
   (aged bond refreshes packed separately per EIP-39)
 
-**Every transaction is self-funded from protocol fees — none of your wallet boxes is spent.** Independent
+**Every transaction is self-funded from protocol fees. None of your wallet boxes is spent.** Independent
 liquidations, refunds and non-bond refreshes pack up to 20 pieces into a single transaction.
 
 For `broadcastAfterBlocks` blocks after a box becomes eligible, only Lithos blocks carry its execution,
@@ -264,14 +278,44 @@ filler from claiming block space.
 In your own blocks the work also needs `stratum.candidate.sources.sigmafi` and `sigmafi.zc.enabled = true`,
 both of which ship on. **Mining > Payments** lists all ZC batching fees under SigmaFi (`sigmafi`).
 
+### Buying liquidated collateral in any block
+
+The `batching.sigmafi.collateralArb` block buys liquidated ZC collateral in every block, not only yours.
+Every `scanIntervalMs`, the client looks for a ZC lot, Dutch vault auction or sale order in the ERG market
+whose collateral one ErgoDEX or LithosDex ERG pool buys for more than it costs. It then sends one
+transaction that pays for the collateral and sells it to that pool together:
+
+- Your wallet funds the transaction and gets the ERG back, with the profit, in the same transaction.
+- The transaction lands whole or not at all, so your wallet never holds the collateral.
+- Tokens no pool prices come to your wallet with the profit, valued at nothing.
+- The profit is yours, not the pool's, because the transaction is not part of a Lithos block.
+
+The following settings control it:
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `batching.sigmafi.collateralArb.broadcast` | `true` | `true` or `false` | Send these transactions at all. Also needs `batching.sigmafi.broadcast` |
+| `batching.sigmafi.collateralArb.minReturnPercent` | 10 | 0 to 1000 | Least net profit, after the 0.001 ERG miner fee, as a percentage of the ERG one transaction pays out |
+| `batching.sigmafi.collateralArb.minProfitNanoErg` | 10000000 | 1000000 to 1000000000000 | Least net profit one transaction must leave (0.01 ERG) |
+| `batching.sigmafi.collateralArb.maxErgIn` | 10000000000 | 0 to 10000000000000 | Most nanoERG one transaction takes from your wallet (10 ERG). `0` sends none |
+
+SigUSD markets, sales that need two pools, and collateral of several priced tokens stay in your own blocks,
+where [SigmaFi ZC collateral arbitrage](#sigmafi-zc-collateral-arbitrage) can land several transactions
+together.
+
 ## Arbitrage in your own blocks
 
 When one token trades at different prices in two pools, a cycle of swaps that starts and ends in ERG
 can return more ERG than it put in. The `batching.arb` block runs those cycles in your own blocks, and
 ships on.
 
-Each cycle is two to four swaps through ErgoDEX and LithosDex pools, of both the ERG/token and
-token/token kinds. Each swap is one transaction, and every swap of a cycle goes into the same block.
+Each cycle is two to four swaps. Each swap is one transaction, and every swap of a cycle goes into the
+same block. A swap goes through one of the following:
+
+- An ErgoDEX or LithosDex pool, of either the ERG/token or the token/token kind.
+- An ErgoDEX concentrated liquidity position. See [ErgoDEX concentrated liquidity positions](#ergodex-concentrated-liquidity-positions).
+- The SigmaUSD bank, on mainnet. See [The SigmaUSD bank](#the-sigmausd-bank).
+
 Nothing arbitrage builds is broadcast. The client builds cycles after both DEX batchers have built their
 runs, so a cycle trades against each pool as those runs leave it and never spends a box a run spends.
 
@@ -301,6 +345,7 @@ hands the stake on to the next. The following settings control arbitrage:
 | `batching.arb.zcMaxCostNanoErg` | 0 | 0 to 10000000000000 | Most nanoERG one ZC collateral arb bundle may commit from the stake (`0` uses `stakeNanoErg`) |
 | `batching.arb.zcMaxBundlesPerBlock` | 5 | 0 to 100 | Most ZC collateral arb bundles built in one block, bounding slots used against DEX cycles |
 | `batching.arb.zcMinLegProceedsNanoErg` | 100000 | 0 to 1000000000000 | Least nanoERG a single collateral token's AMM liquidation must yield to be worth a swap leg; tokens yielding less are treated as unpriced (`0` ERG) |
+| `batching.arb.pendingSwaps` | `true` | `true` or `false` | Back-run swaps waiting in the mempool. See [Arbitrage behind pending swaps](#arbitrage-behind-pending-swaps) |
 
 The client finds the stake by reading the arb address, so arbitrage needs the node's extra index,
 `ergo.node.extraIndex = true`.
@@ -309,7 +354,7 @@ Arbitrage runs only while all four of the following are on. All four ship on:
 
 - The stratum task, `lithos-tasks.stratum-server`
 - `stratum.candidate.blockTransactions`
-- The `arb` source, `stratum.candidate.sources.arb`, with 100 slots
+- The `arb` source, `stratum.candidate.sources.arb`, with 150 slots
 - `batching.arb.enabled`
 
 Both batchers' `deniedPools` lists apply to arbitrage as well, and so does
@@ -319,6 +364,55 @@ the same contract check the LithosDex batcher applies.
 **A cycle's profit goes to the pool, not to you alone.** It is added to the holding box your block's
 genesis transaction creates, with your executor fees, so every miner who submits to that rollup is paid
 a share of it by score. On **Mining > Payments** it appears as Arb, under Into the pool.
+
+### Arbitrage behind pending swaps
+
+A swap waiting in the mempool moves its pool's price the moment it lands, which can open a gap no
+confirmed pool shows. With `batching.arb.pendingSwaps` on, a cycle through that pool carries the waiting
+swap into your block first, then takes the gap the swap left. Your trade never goes ahead of the trader's.
+
+The client follows these rules:
+
+- **A trader's swap is carried.** The swap lands exactly as the trader signed it, and so do up to 4
+  waiting transactions it builds on. Each carried transaction takes one of the `arb` source's slots.
+- **Another arber's waiting cycle on the pool is left out of your block.** Your cycle takes the gap
+  instead.
+- **Anything unclear leaves the pool at its confirmed box.** That covers two swaps competing for the
+  same pool box, and a waiting transaction whose shape the client cannot classify.
+
+Your funds are not at risk either way, because a carried swap is the trader's own signed transaction.
+Waiting SigmaUSD bank transactions are not carried. With `pendingSwaps` off, cycles price only confirmed
+pools.
+
+### ErgoDEX concentrated liquidity positions
+
+ErgoDEX's concentrated liquidity (CL) deployment holds liquidity in positions, each a box of its own.
+Arbitrage trades through a position like through a pool, one position per swap, under the following rules:
+
+- Only mainnet positions under the script this release pins are read. A new ErgoDEX position or swap
+  script needs a client release.
+- The client reads at most 64 positions each build, the ones holding the most ERG first, and logs a
+  warning when there are more.
+- A block holds at most 16 CL swaps, because each costs more block space than any other kind of swap.
+- Each CL swap pays ErgoDEX's protocol fee into an output of its own. The ERG that output must hold
+  comes out of the cycle's profit, so a cycle is built only when it still clears `minProfitNanoErg`.
+- Token/token grids and SigmaFi ZC collateral arbitrage do not use CL positions.
+
+### The SigmaUSD bank
+
+On mainnet, a cycle can also mint or redeem SigUSD or SigRSV at the SigmaUSD bank, at the price the
+bank's oracle sets. A cycle uses the bank for at most one of its swaps. The bank takes 2% of each
+exchange. Which exchanges are open depends on the bank's reserve ratio after the exchange:
+
+| Exchange | Open when the reserve ratio afterwards is |
+|---|---|
+| Mint SigUSD | At least 400% |
+| Redeem SigRSV | At least 400% |
+| Mint SigRSV | At most 800% |
+| Redeem SigUSD | Always |
+
+[SigmaFi ZC collateral arbitrage](#sigmafi-zc-collateral-arbitrage) also prices SigUSD and SigRSV
+collateral at the bank when redeeming there pays more than any pool, and sells it there.
 
 ### Machina orders through LithosDex
 
@@ -369,10 +463,11 @@ both ERG and SigUSD markets on the arb stake, candidate-only (never broadcast):
 4. Every bundle re-verifies on its signed outputs that the exact arb stake returns whole with zero tokens and
    that net ERG profit clears `batching.arb.zcMinProfitNanoErg`.
 
-**Pricing scope in 1.0.9:** Only normal AMM-traded fungible tokens are priced. Unpriced tokens — including ZC
-bond tokens, fractional/Dutch shares, and wrapped LithosDex position NFTs — are valued at **0 ERG** and swept
-to your wallet (deducting the 0.001 ERG box minimum up front from profit) only when the priced collateral still
-confirms net ERG profit. Profits go into the block's holding box and are counted under **Arb** (`arb`).
+**Pricing scope in 1.0.9:** Only fungible tokens an AMM pool trades, and SigUSD and SigRSV at the
+SigmaUSD bank, are priced. Every other token is valued at **0 ERG**: ZC bond tokens, fractional and Dutch
+shares, and wrapped LithosDex position NFTs. Unpriced tokens are swept to your wallet, with the 0.001 ERG box
+minimum deducted up front from profit, only when the priced collateral still confirms net ERG profit.
+Profits go into the block's holding box and are counted under **Arb** (`arb`).
 
 ### Funding the arb address
 
@@ -402,8 +497,12 @@ The web panel's **Wallet** page shows the arb address and what it holds, and so 
 `GET /wallet/arb`. Select **Reclaim** there, or call `POST /wallet/arb/reclaim`, to send everything at
 the address back to your first address, less the 0.001 ERG fee.
 
-A reclaim stops arbitrage first, and `autoReserve` sends no new stake, until the client restarts. To
-keep arbitrage off after a restart, set `batching.arb.enabled = false`. With arbitrage off, the client
+A reclaim stops arbitrage first, and `autoReserve` sends no new stake. To run arbitrage again, select
+**Resume** on the **Wallet** page or call `POST /wallet/arb/resume`. Resuming turns `autoReserve` back on
+as your config sets it. The client refuses to resume while a transaction still waiting in the mempool
+spends a box at the arb address, so wait until the reclaim confirms. A restart also resumes arbitrage.
+
+To keep arbitrage off after a restart, set `batching.arb.enabled = false`. With arbitrage off, the client
 never reads or funds the arb address, and anything left there can still be reclaimed.
 
 ## Fees on orders you place
@@ -452,7 +551,7 @@ the optional historical fill index:
 |---|---|---|---|
 | `sigmafi.zc.enabled` | `true` | `true` or `false` | Follow every open ZC box from synced blocks and the mempool overlay. Off, `/sigmafi/zc/*` answers `503` and ZC batching/arb stay idle |
 | `sigmafi.zc.maxBoxes` | 10000 | 100 to 200000 | Most ZC boxes held in memory (about 2 KB each; 10,000 is ~20 MB). Past the cap, a new box joins only in place of one holding less ERG |
-| `sigmafi.zc.fillsFromHeight` | 0 | 0 to 2147483647 | First block height carrying a ZC box for the fill history index. Stays `0` (fill history off) until ZC contracts deploy on mainnet |
+| `sigmafi.zc.fillsFromHeight` | 1918857 | 0 to 2147483647 | The block the fill history and wallet history start from: the first mainnet block holding a ZC box. `0` turns both off. On a chain not yet at this height, such as testnet, they wait |
 | `sigmafi.zc.fillsRetentionDays` | 1460 | 0 to 36500 | Days of ZC fill history retained (at 720 blocks per day; `1460` is ~4 years). Older fills and matured bond facts are pruned automatically while live bonds maturing past the cutoff stay so later resales still price. Set to `0` to keep fills forever |
 
 Tracking reads synced blocks directly from `StateFrame` at zero extra block-read cost after its initial seed

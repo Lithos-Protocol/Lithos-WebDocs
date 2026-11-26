@@ -124,6 +124,13 @@ Turning `extraIndex` on later means the node reindexes the chain it already has,
 Turn it on now.
 :::
 
+Leave every other node setting at its default. One setting in particular must stay off:
+`storageRentCollection`, which Ergo node 6.0.8 added. With it on, the node collects storage rent into
+the blocks it builds and pays that rent to the block's coinbase recipient. In a Lithos block the coinbase
+recipient is the lender, so the rent goes to the lender instead of to the miners. The Lithos client
+collects storage rent itself and adds it to the pool. If your `ergo.conf` contains
+`storageRentCollection = true`, delete that line.
+
 ### Changing the API key
 
 The shipped hash is the hash of the string `hello`, which is public. Replace it before you run

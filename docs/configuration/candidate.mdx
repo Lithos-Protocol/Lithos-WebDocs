@@ -13,7 +13,7 @@ description: How the client assembles the blocks it mines, and what each transac
 
 Everything under `stratum.candidate` controls the blocks this client builds: which collateral box it
 draws, how long it waits for the genesis transaction, and what other transactions it inserts. This page
-covers that block and the five transaction sources beneath it.
+covers that block and the eight transaction sources beneath it.
 
 Inserting transactions is **on by default**, from every source. The settings that
 control it are in [Transaction sources](#transaction-sources). What the client does with them, and where the revenue they
@@ -175,7 +175,7 @@ Every source takes the same four keys under `stratum.candidate.sources.<name>`:
 | Key | Range | What it does |
 |---|---|---|
 | `enabled` | `true` or `false` | Whether this source is asked to contribute |
-| `maxTxs` | 0 to 100 | Transactions it may place in one block |
+| `maxTxs` | 0 to 200 | Transactions it may place in one block |
 | `maxBytes` | 0 to 8388608 | Serialized bytes it may claim, counting unconfirmed ancestors it carries |
 | `maxCost` | 0 to 100000000 | Execution cost it may claim |
 
@@ -189,18 +189,40 @@ The eight sources and what they ship as:
 | `ergodex` | on | 40 | ErgoDEX swaps, deposits and redemptions on ERG/token and token/token pools, and Machina Finance fills, including ancestors |
 | `forwards` | on | 10 | Difficulty forward recordings and settlements |
 | `sigmafi` | on | 20 | [SigmaFi ZC Standard batching](./batching.mdx#sigmafi-bond-liquidations): offer matches, packed liquidations/refunds/refreshes (up to 20 boxes per tx), share/wrap mints and pulls |
-| `arb` | on, asked only while `batching.arb.enabled` is on, which ships on | 100 | [Arbitrage cycles](./batching.mdx#arbitrage-in-your-own-blocks), [Machina fills through LithosDex](./batching.mdx#machina-orders-through-lithosdex), [Machina token/token grids](./batching.mdx#machina-tokentoken-grids), and [SigmaFi ZC collateral arbitrage](./batching.mdx#sigmafi-zc-collateral-arbitrage) |
+| `arb` | on, asked only while `batching.arb.enabled` is on, which ships on | 150 | [Arbitrage cycles](./batching.mdx#arbitrage-in-your-own-blocks), [Machina fills through LithosDex](./batching.mdx#machina-orders-through-lithosdex), [Machina token/token grids](./batching.mdx#machina-tokentoken-grids), and [SigmaFi ZC collateral arbitrage](./batching.mdx#sigmafi-zc-collateral-arbitrage) |
 | `rent` | on | 8 | Storage rent collection |
 
-`maxBytes` ships at 262144 for all but `arb`, which ships at 327680. `maxCost` ships at 1000000 for all but `rent` and `arb`, which
-ship at 2000000. The `arb` source has the most slots because each swap of a cycle takes one, and most
-blocks leave much of their space unused. The `sigmafi` source has as many slots as
-`batching.sigmafi.maxOrdersPerBlock`, so a liquidation that has to be split keeps every bond, even one
-bond per transaction.
+`maxBytes` ships at 262144 for all but `arb`, which ships at 491520. `maxCost` ships at 1000000 for all
+but `rent`, which ships at 2000000, and `arb`, which ships at 3000000. The `arb` source has the most
+slots because each swap of a cycle takes one, and most blocks leave much of their space unused. The
+`sigmafi` source has as many slots as `batching.sigmafi.maxOrdersPerBlock`, so a liquidation that has to
+be split keeps every bond, even one bond per transaction.
 
 The `arb` source is asked after the `lithosdex` and `ergodex` sources, and its cycles are admitted after
 every other source's work. Its Machina fills come first within its slots, then its token/token grids. A cycle
 is admitted whole or not at all, so a cycle that does not fit in the slots left takes none of them.
+
+The following also count against the `arb` source's slots:
+
+- Each pending swap a cycle carries into your block ahead of itself takes one slot. See [Arbitrage behind pending swaps](./batching.mdx#arbitrage-behind-pending-swaps).
+- At most 16 legs a block go through ErgoDEX concentrated liquidity positions, because each such leg costs more than any other kind.
+
+### Space held for arbitrage
+
+The `arb` source takes one extra key:
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `stratum.candidate.sources.arb.reservedShare` | 0.25 | 0.0 to 1.0 | Share of the package's bytes and cost the other sources must leave for arbitrage |
+
+Arbitrage is admitted last, so a block where every other source fills its budget could leave it no room.
+`reservedShare` stops that. The other sources are held to the package budget less the smaller of this
+share and what arbitrage actually offered, in both bytes and cost. A block with no cycles holds nothing
+back, so the other sources keep the whole package. `0` admits arbitrage only into the space the others
+leave.
+
+A batcher bundle squeezed out by the reserved share takes with it any cycle built on the pool boxes it
+would have left.
 
 :::warning Every slot is block space not earning a fee
 Transactions you insert pay no transaction fee, because they are yours. That is the point for rollups
@@ -307,6 +329,20 @@ other sources' because each claimed box can cost two inputs, one in each transac
 The ERG a collection takes joins the rest of the package revenue. Tokens on a claimed box cannot enter
 the holding box, so they go to your own wallet, on outputs of 0.001 ERG holding up to 20 token types
 each.
+
+If the Ergo node cannot answer one of the walk's reads, the walk stops at that block and reads it again
+on the next pass. A block that fails five passes in a row is skipped, and the client logs
+`Rent scan skips block`. If the read that checks the due boxes before a collection fails, the client
+offers no collection for that build and keeps the boxes for the next one.
+
+:::warning Keep the Ergo node's own rent collection off
+Ergo node 6.0.8 has a setting, `ergo.node.storageRentCollection`, that makes the Ergo node add its own
+rent collection to every block it builds. The Ergo node pays that collection to the block's miner key,
+and in a Lithos block that key is the lender's. Rent your client does not collect itself then goes to the
+lender instead of the pool. The setting ships off. Leave it off, or remove it from your Ergo node's
+config. If a block you find carries such a collection, the client logs an error naming the block and the
+setting.
+:::
 
 :::note Storage rent cannot be tested on testnet
 Testnet tops out well under a storage period, so no box on it is ever collectable. On testnet the

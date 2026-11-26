@@ -42,7 +42,7 @@ export default function RateBook({ st, modeSwitch }) {
   const [mode, setMode] = useState('upto');
   const [T, setT] = useState(30 * DAY);
   const [view, setView] = useState('curve');
-  const [showFills, setShowFills] = useState(true);
+  const [showFills, setShowFills] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
   const [follow, setFollow] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -103,7 +103,7 @@ export default function RateBook({ st, modeSwitch }) {
 
   const inSel = d => (upto ? d >= MIN_MATURITY && d <= T : Math.abs(d - T) <= W);
   const where = upto ? `≤ ${days(T)}` : days(T);
-  const filterCount = Number(grid) + Number(follow) + Number(showOffers) + Number(!showFills);
+  const filterCount = Number(grid) + Number(follow) + Number(showOffers) + Number(showFills);
 
   // Selected ask or bid: resolve from loaded pages first, else fall back to `GET /sigmafi/zc/lookup/{id}`.
   const pageAsk = sel?.type === 'ask' ? asksRes.items.find(a => a.id === sel.id) : null;
@@ -135,7 +135,7 @@ export default function RateBook({ st, modeSwitch }) {
           <Check checked={follow} onChange={setFollow}><span>Tables follow the maturity<small>Show only asks and bids inside {upto ? `${days(MIN_MATURITY)} – ${days(T)}` : `${days(T)} ± ${days(W)}`}.</small></span></Check>
           <Check checked={showFills} onChange={setShowFills}><span>Fills on the curve<small>The last ten days of fills, fading with age.</small></span></Check>
           <Check checked={showOffers} onChange={setShowOffers}><span>Every bid curve<small>Draw each lend offer, not just the best.</small></span></Check>
-          <div className={s.row}><Button size="sm" variant="quiet" onClick={() => { setGrid(false); setFollow(false); setShowFills(true); setShowOffers(false); setCoverage(DEFAULT_COVER); setKind('all'); setMatchable(true); }}>Reset all</Button><span className={s.spacer} /><Button size="sm" variant="ghost" onClick={() => setFiltersOpen(false)}>Done</Button></div>
+          <div className={s.row}><Button size="sm" variant="quiet" onClick={() => { setGrid(false); setFollow(false); setShowFills(false); setShowOffers(false); setCoverage(DEFAULT_COVER); setKind('all'); setMatchable(true); }}>Reset all</Button><span className={s.spacer} /><Button size="sm" variant="ghost" onClick={() => setFiltersOpen(false)}>Done</Button></div>
         </div>}
       </div>
     </Toolbar>

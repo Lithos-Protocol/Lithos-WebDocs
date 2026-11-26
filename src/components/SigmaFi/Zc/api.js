@@ -2,8 +2,8 @@
  * SigmaFi ZC Standard API client (`/sigmafi/zc/*`).
  *
  * Shares the Lithos Client base URL and API key with LithosDex, Collateral, Wallet and Extensions
- * (`../../Dex/api`). Reads and `/check` quotes are open; portfolio, activity and every write that
- * signs require the `api_key` header.
+ * (`../../Dex/api`). Reads and `/check` quotes are open, except the wrap quote, which reads this
+ * wallet's holdings. It, portfolio, activity and every write that signs require the `api_key` header.
  *
  * All raw amounts cross the wire as decimal strings (nanoERG for ERG, raw cents for SigUSD, raw
  * token units). Yields and ratios cross as integer basis points.
@@ -140,7 +140,7 @@ async function req(path, { method = 'GET', query, body, auth = false, allowNotMo
       data?.reason ||
       data?.message ||
       (res.status === 403 ? 'Missing or wrong API key. Check Settings.' : null) ||
-      (res.status === 429 ? 'Too many simulations. Wait a moment and try again.' : null) ||
+      (res.status === 429 ? 'Too many quotes or simulations at once. Wait a moment and try again.' : null) ||
       `Request failed (${res.status} ${res.statusText})`;
     if (res.status === 409) throw new StateChangedError(msg, data);
     throw new ApiError(msg, res.status, data);
@@ -368,7 +368,7 @@ export const claim = (tokenId, body = {}) =>
 
 /** 16. Create wrap */
 export const checkCreateWrap = body =>
-  req('/sigmafi/zc/wraps/check', { method: 'POST', body: omitEmpty(body) });
+  req('/sigmafi/zc/wraps/check', { method: 'POST', auth: true, body: omitEmpty(body) });
 export const createWrap = body =>
   submitted(req('/sigmafi/zc/wraps', { method: 'POST', auth: true, body: omitEmpty(body) }));
 

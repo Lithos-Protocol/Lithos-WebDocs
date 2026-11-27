@@ -476,7 +476,7 @@ export const redeem = ({
    ============================================================ */
 
 /** GET /dex/provisions */
-export const listProvisions = () => req('/dex/provisions');
+export const listProvisions = () => req('/dex/provisions', { auth: true });
 
 /**
  * POST /dex/provisions/{boxId}/claim

@@ -339,13 +339,13 @@ export const pullVault = (boxId, body = {}) =>
 
 /** 11. Repay bond */
 export const checkRepay = (assetId, body = {}) =>
-  req(`/sigmafi/zc/bonds/${enc(assetId)}/repay/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/repay/check`, { method: 'POST', auth: true, body: omitEmpty(body) });
 export const repay = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/repay`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 12. Recollateralize bond */
 export const checkRecollateralize = (assetId, body = {}) =>
-  req(`/sigmafi/zc/bonds/${enc(assetId)}/recollateralize/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/recollateralize/check`, { method: 'POST', auth: true, body: omitEmpty(body) });
 export const recollateralize = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/recollateralize`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
@@ -357,7 +357,7 @@ export const liquidate = (assetId, body = {}) =>
 
 /** 14. Extinguish bond (borrower direct close) */
 export const checkExtinguish = (assetId, body = {}) =>
-  req(`/sigmafi/zc/bonds/${enc(assetId)}/extinguish/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/extinguish/check`, { method: 'POST', auth: true, body: omitEmpty(body) });
 export const extinguish = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/extinguish`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
@@ -381,12 +381,12 @@ export const mint = (boxId, body = {}) =>
 
 /** 18. Unwrap */
 export const checkUnwrap = (receiptId, body = {}) =>
-  req(`/sigmafi/zc/wraps/${enc(receiptId)}/unwrap/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/wraps/${enc(receiptId)}/unwrap/check`, { method: 'POST', auth: true, body: omitEmpty(body) });
 export const unwrap = (receiptId, body = {}) =>
   submitted(req(`/sigmafi/zc/wraps/${enc(receiptId)}/unwrap`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 19. Cancel box */
 export const checkCancel = boxId =>
-  req(`/sigmafi/zc/boxes/${enc(boxId)}/cancel/check`, { method: 'POST' });
+  req(`/sigmafi/zc/boxes/${enc(boxId)}/cancel/check`, { method: 'POST', auth: true });
 export const cancel = boxId =>
   submitted(req(`/sigmafi/zc/boxes/${enc(boxId)}/cancel`, { method: 'POST', auth: true }));

@@ -30,8 +30,9 @@ You need the following:
   Setting the key is covered in [Node connection and security](../configuration/node.mdx#client-api-security).
 
 The following need no key: every read of the book, `POST /sigmafi/zc/assets`, `POST /sigmafi/zc/simulate`
-and every `/check` preview. The following need the key: `GET /sigmafi/zc/portfolio`,
-`GET /sigmafi/zc/activity`, and every write that sends.
+and every `/check` preview that does not read your wallet. The following need the key:
+`GET /sigmafi/zc/portfolio`, `GET /sigmafi/zc/activity`, every write that sends, and the `/check` previews
+of repay, add collateral, extinguish, claim, wrap, unwrap and cancel, since each reads what your wallet holds.
 
 :::danger The key signs with your wallet
 Anyone who holds the API key can spend your client's wallet through these routes. Keep the client's port

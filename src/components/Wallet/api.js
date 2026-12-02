@@ -79,4 +79,5 @@ export const lookupBonds = (tokenIds) => request('/sigmafi/old/assets', { method
 export const ZC_LOOKUP_MAX = 50;
 
 /** POST /sigmafi/zc/assets — each token's ZC kind (`bondUnit`, `shares`, `wrapReceipt` or `token`), proven from chain. */
-export const lookupZcAssets = (tokenIds) => request('/sigmafi/zc/assets', { method: 'POST', body: { tokenIds } });
+export const lookupZcAssets = (tokenIds) =>
+  request('/sigmafi/zc/assets', { method: 'POST', optionalAuth: true, body: { tokenIds } });

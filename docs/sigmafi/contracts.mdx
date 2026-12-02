@@ -20,7 +20,7 @@ and the pricing formulas are on [Pricing](./pricing.mdx).
 
 ## Where the trees come from
 
-The Lithos client pins the compiled ErgoTrees of Sigma-Finance-V2 commit `adce8ac` and never compiles
+The Lithos client pins the compiled ErgoTrees of Sigma-Finance-V2 commit `4790a7d` and never compiles
 them itself. `GET /sigmafi/zc/info` returns, for both markets, each contract's tree hash, template hash
 and address, each expression's hash, and the zcs1 defaults. Read trees from there or from the pinned
 reference rather than compiling the source: a different compiler version can produce different bytes.
@@ -186,6 +186,11 @@ existing unit it checks the origin from the order's serialized box and requires 
 input. For shares it also checks the mint request's serialized box. Each offer tags its delivery and its
 continuation with its own input id, so independent secondary purchases can share one transaction. New
 bonds still need one transaction each, because the mint uses `INPUTS(0)`.
+
+Commit `4790a7d` upgraded `LendOffer`. Because `LendOffer` is an edge contract, the Lithos client keeps
+pre-upgrade `LendOffer` boxes compatible for reading, matching/batching (preserving their tree across
+chained partial fills), expiry refunds, and cancellation, marking them `legacy: true` in the API; all
+newly created offers target the upgraded `LendOffer` tree.
 
 ## Asks
 

@@ -435,6 +435,7 @@ export function adaptOffer(raw) {
     created: raw.created,
     pending: !!raw.pending,
     owner: !!raw.mine,
+    legacy: !!raw.legacy,
     market,
     capital,
     boxErg: fromErg(raw.boxNanoErg),

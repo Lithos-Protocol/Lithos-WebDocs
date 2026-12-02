@@ -227,7 +227,13 @@ export default function Portfolio({ st }) {
         </>} />;
     })}</div> : <Empty icon="wallet" title="No loans"><Link to={`${ROOT}/create?type=borrow`} className={`${s.btn} ${s.btn_ghost}`}>Borrow</Link></Empty>)}
 
-    {tab === 'open' && (open.length ? <div className={s.posList}>{open.map(x => {
+    {tab === 'open' && (open.length ? <>
+      {(st.openOffers || []).some(o => o.legacy) && <div style={{ marginBottom: 12 }}>
+        <Callout tone="warn" icon="alert">
+          Legacy lend offer detected: offers marked <b>Legacy</b> use the pre-upgrade <code>LendOffer</code> contract. They remain active, matchable and cancellable — cancel and recreate them to move onto the upgraded contract.
+        </Callout>
+      </div>}
+      <div className={s.posList}>{open.map(x => {
       if (x.type === 'ask') {
         const i = askInfo(x.a, st);
         return <Row key={x.a.id} href={`${ROOT}/bond?id=${x.a.id}`} mark={<BondMark kind={x.a.kind} size={34} bond={x.a.kind === 'order' ? x.a : x.a.bond} order={x.a.kind === 'order' ? x.a : null} units={x.a.units} count={shareCount(x.a)} oracle={oracle} />} title={x.a.kind === 'order' ? 'Borrow order' : x.a.kind === 'shares' ? 'Share ask' : 'Bond ask'} sub={`${x.a.market} · ${pricingName(x.a)} · expires ${dateAt(x.a.expiry)}${x.a.pending ? ' · pending' : ''}`}
@@ -236,7 +242,7 @@ export default function Portfolio({ st }) {
       }
       if (x.type === 'offer') {
         const i = offerInfo(x.o), r = offerPnl(x.o, st), m = x.o.market;
-        return <Row key={x.o.id} href={`${ROOT}/offer?id=${x.o.id}`} mark={<OfferMark size={34} market={m} />} title="Lend offer" sub={`${m} · ${days(x.o.minBlocks)}–${days(x.o.maxBlocks)} · floor ${x.o.floor}%${x.o.pending ? ' · pending' : ''}`}
+        return <Row key={x.o.id} href={`${ROOT}/offer?id=${x.o.id}`} mark={<OfferMark size={34} market={m} />} title={<>Lend offer{x.o.legacy && <> <Tag tone="warn" title="Pre-upgrade LendOffer contract — cancel and recreate on the upgraded contract">Legacy</Tag></>}</>} sub={`${m} · ${days(x.o.minBlocks)}–${days(x.o.maxBlocks)} · floor ${x.o.floor}%${x.o.legacy ? ' · cancel & recreate on upgraded contract' : ''}${x.o.pending ? ' · pending' : ''}`}
           stats={[['Capital left', `${amt(x.o.capital, m)} ${m}`, 'bid', `of ${compact(r.funded)} funded`], ['Deployed', `${amt(r.deployed, m)} ${m}`, null, r.rows.length ? `${r.rows.length} bond${r.rows.length === 1 ? '' : 's'} · ${pct(r.avgEntry)} avg` : 'nothing bought yet'], ['P&L', signed(r.pnl, v => amt(v, m)), tone(r.pnl), r.rows.length ? `${signed(r.pnlPct, v => `${num(v, 2)}%`)} of funded` : null], ['Curve', <Spark points={x.o.points} w={80} h={18} />, null, `min ${pct(x.o.minYield)}`], ['Status', x.o.pending ? 'Pending' : i.ok ? 'Bidding' : i.reason, x.o.pending ? 'warn' : i.ok ? 'bid' : 'warn']]}
           actions={<Button size="sm" variant="ghost" onClick={() => setModal({ type: 'cancel', id: x.o.id })}>Cancel</Button>} />;
       }
@@ -249,7 +255,7 @@ export default function Portfolio({ st }) {
       return <Row key={x.l.id} href={`${ROOT}/auctions`} mark={<Token t={x.l.items[0] || { ticker: 'ERG' }} size={34} />} title="Sale auction" sub={`${x.l.items.map(tokenTitle).join(', ') || short(x.l.id)}${x.l.erg ? ' + ERG' : ''}${x.l.pending ? ' · pending' : ''}`}
         stats={[['Price now', price == null ? 'Expired' : `${amt(price, x.l.market)} ${x.l.market}`], ['Floor', `${amt(x.l.floor, x.l.market)}`], ['Ends', dateAt(x.l.expiry)], ['Status', x.l.pending ? 'Pending' : price == null ? 'Refundable' : 'Selling', x.l.pending ? 'warn' : 'bid']]}
         actions={<Button size="sm" variant="ghost" onClick={() => setModal({ type: 'cancel', id: x.l.id })}>Cancel</Button>} />;
-    })}</div> : <Empty icon="book" title="No open orders" />)}
+    })}</div></> : <Empty icon="book" title="No open orders" />)}
 
     {tab === 'wraps' && <div className={s.posList}>
       {rawNfts.map(t => <Row key={t.id} href={`${ROOT}/create?type=wrap`} mark={<Token t={t} size={34} />} title={tokenTitle(t)} sub={`${t.pool} · ${short(t.id)} · not wrapped`} stats={[['Liquidity', t.liquidity], ['Fees', t.fees], ['', ''], ['Status', 'Raw NFT', 'warn']]} actions={<Button size="sm" variant="primary" onClick={() => setModal({ type: 'wrap', t })}>Wrap</Button>} />)}

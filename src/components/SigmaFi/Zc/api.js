@@ -2,9 +2,10 @@
  * SigmaFi ZC Standard API client (`/sigmafi/zc/*`).
  *
  * Shares the Lithos Client base URL and API key with LithosDex, Collateral, Wallet and Extensions
- * (`../../Dex/api`). Reads and `/check` quotes are open, except the wrap and claim quotes, which
- * read this wallet's holdings. Those, portfolio, activity and every write that signs require the
- * `api_key` header.
+ * (`../../Dex/api`). Reads and open `/check` quotes work without a key and opportunistically attach
+ * the `api_key` header when configured (so public reads populate `mine`/`borrowedByMe` and open
+ * `/check` quotes use the authenticated preview pool and identify wallet outputs). Wallet-reading
+ * `/check` quotes, portfolio, activity and every write that signs require the `api_key` header.
  *
  * All raw amounts cross the wire as decimal strings (nanoERG for ERG, raw cents for SigUSD, raw
  * token units). Yields and ratios cross as integer basis points.
@@ -99,13 +100,13 @@ const submitted = promise =>
     return r;
   });
 
-async function req(path, { method = 'GET', query, body, auth = false, allowNotModified = false, signal } = {}) {
+async function req(path, { method = 'GET', query, body, auth = false, optionalAuth = false, allowNotModified = false, signal } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (auth) {
+  if (auth || optionalAuth) {
     const key = getApiKey();
-    if (!key) throw new ApiError('API key required. Add one under Settings.', 401);
-    headers.api_key = key;
+    if (auth && !key) throw new ApiError('API key required. Add one under Settings.', 401);
+    if (key) headers.api_key = key;
   }
 
   const url = `${getBaseUrl()}${path}${qs(query)}`;
@@ -167,6 +168,7 @@ export const getInfo = ({ ifRevision, signal } = {}) =>
 export const listAsks = (market, { coverage, kind, matchable, grid, from, to, sort, cursor, limit, ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/markets/${enc(market)}/asks`, {
     query: { coverage, kind, matchable, grid, from, to, sort, cursor, limit, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -175,6 +177,7 @@ export const listAsks = (market, { coverage, kind, matchable, grid, from, to, so
 export const listOffers = (market, { coverage, kind, matchable, grid, from, to, sort, cursor, limit, ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/markets/${enc(market)}/offers`, {
     query: { coverage, kind, matchable, grid, from, to, sort, cursor, limit, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -183,6 +186,7 @@ export const listOffers = (market, { coverage, kind, matchable, grid, from, to, 
 export const getCurves = (market, { coverage, kind, matchable, grid, ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/markets/${enc(market)}/curves`, {
     query: { coverage, kind, matchable, grid, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -191,6 +195,7 @@ export const getCurves = (market, { coverage, kind, matchable, grid, ifRevision,
 export const getOrderbook = (market, { coverage, kind, matchable, grid, to, around, band, ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/markets/${enc(market)}/orderbook`, {
     query: { coverage, kind, matchable, grid, to, around, band, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -199,6 +204,7 @@ export const getOrderbook = (market, { coverage, kind, matchable, grid, to, arou
 export const getMatches = (id, { ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/matches/${enc(id)}`, {
     query: { ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -209,6 +215,7 @@ export const simulate = (draft, { ifRevision, signal } = {}) =>
     method: 'POST',
     query: { ifRevision },
     body: { draft },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -224,6 +231,7 @@ export const listFills = (market, { fromHeight, kind, via, cursor, limit, signal
 export const listAuctions = ({ market, ifRevision, signal } = {}) =>
   req('/sigmafi/zc/auctions', {
     query: { market, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -232,6 +240,7 @@ export const listAuctions = ({ market, ifRevision, signal } = {}) =>
 export const lookup = (id, { ifRevision, signal } = {}) =>
   req(`/sigmafi/zc/lookup/${enc(id)}`, {
     query: { ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
@@ -240,13 +249,14 @@ export const lookup = (id, { ifRevision, signal } = {}) =>
 export const search = (q, { ifRevision, signal } = {}) =>
   req('/sigmafi/zc/search', {
     query: { q, ifRevision },
+    optionalAuth: true,
     allowNotModified: ifRevision != null,
     signal,
   });
 
 /** 12. POST /sigmafi/zc/assets */
 export const lookupAssets = (tokenIds, { signal } = {}) =>
-  req('/sigmafi/zc/assets', { method: 'POST', body: { tokenIds }, signal });
+  req('/sigmafi/zc/assets', { method: 'POST', body: { tokenIds }, optionalAuth: true, signal });
 
 /** 13. GET /sigmafi/zc/portfolio (API key) */
 export const getPortfolio = ({ ifRevision, signal } = {}) =>
@@ -279,61 +289,61 @@ export const getVerifiedTokens = ({ signal } = {}) =>
 
 /** 1. Orders */
 export const checkCreateOrder = body =>
-  req('/sigmafi/zc/orders/check', { method: 'POST', body: omitEmpty(body) });
+  req('/sigmafi/zc/orders/check', { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const createOrder = body =>
   submitted(req('/sigmafi/zc/orders', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 2. Offers */
 export const checkCreateOffer = body =>
-  req('/sigmafi/zc/offers/check', { method: 'POST', body: omitEmpty(body) });
+  req('/sigmafi/zc/offers/check', { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const createOffer = body =>
   submitted(req('/sigmafi/zc/offers', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 3. Asks */
 export const checkCreateAsk = body =>
-  req('/sigmafi/zc/asks/check', { method: 'POST', body: omitEmpty(body) });
+  req('/sigmafi/zc/asks/check', { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const createAsk = body =>
   submitted(req('/sigmafi/zc/asks', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 4. Lots */
 export const checkCreateLot = body =>
-  req('/sigmafi/zc/lots/check', { method: 'POST', body: omitEmpty(body) });
+  req('/sigmafi/zc/lots/check', { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const createLot = body =>
   submitted(req('/sigmafi/zc/lots', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 5. Fractionalize */
 export const checkFractionalize = (assetId, body = {}) =>
-  req(`/sigmafi/zc/bonds/${enc(assetId)}/fractionalize/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/fractionalize/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const fractionalize = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/fractionalize`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 6. Fill order */
 export const checkFillOrder = (boxId, body = {}) =>
-  req(`/sigmafi/zc/orders/${enc(boxId)}/fill/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/orders/${enc(boxId)}/fill/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const fillOrder = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/orders/${enc(boxId)}/fill`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 7. Buy ask */
 export const checkBuyAsk = (boxId, body = {}) =>
-  req(`/sigmafi/zc/asks/${enc(boxId)}/buy/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/asks/${enc(boxId)}/buy/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const buyAsk = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/asks/${enc(boxId)}/buy`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 8. Buy lot */
 export const checkBuyLot = (boxId, body = {}) =>
-  req(`/sigmafi/zc/lots/${enc(boxId)}/buy/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/lots/${enc(boxId)}/buy/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const buyLot = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/lots/${enc(boxId)}/buy`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 9. Buy vault */
 export const checkBuyVault = (boxId, body = {}) =>
-  req(`/sigmafi/zc/vaults/${enc(boxId)}/buy/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/vaults/${enc(boxId)}/buy/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const buyVault = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/vaults/${enc(boxId)}/buy`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** 10. Pull vault */
 export const checkPullVault = (boxId, body = {}) =>
-  req(`/sigmafi/zc/vaults/${enc(boxId)}/pull/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/vaults/${enc(boxId)}/pull/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const pullVault = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/vaults/${enc(boxId)}/pull`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
@@ -351,7 +361,7 @@ export const recollateralize = (assetId, body = {}) =>
 
 /** 13. Liquidate bond */
 export const checkLiquidate = (assetId, body = {}) =>
-  req(`/sigmafi/zc/bonds/${enc(assetId)}/liquidate/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/bonds/${enc(assetId)}/liquidate/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const liquidate = (assetId, body = {}) =>
   submitted(req(`/sigmafi/zc/bonds/${enc(assetId)}/liquidate`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 
@@ -375,7 +385,7 @@ export const createWrap = body =>
 
 /** 17. Run mint (share mint or wrap mint) */
 export const checkMint = (boxId, body = {}) =>
-  req(`/sigmafi/zc/mints/${enc(boxId)}/check`, { method: 'POST', body: omitEmpty(body) });
+  req(`/sigmafi/zc/mints/${enc(boxId)}/check`, { method: 'POST', optionalAuth: true, body: omitEmpty(body) });
 export const mint = (boxId, body = {}) =>
   submitted(req(`/sigmafi/zc/mints/${enc(boxId)}`, { method: 'POST', auth: true, body: omitEmpty(body) }));
 

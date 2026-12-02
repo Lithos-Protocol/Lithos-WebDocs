@@ -256,7 +256,7 @@ export default function Simple({ st, modeSwitch, onAdvanced }) {
             </Link>)}
             {side !== 'lend' && exploreBids.map(o => <Link key={o.id} className={s.simpleQuote} to={`${ROOT}/offer?id=${o.id}`}>
               <OfferMark size={30} market={market} />
-              <span><strong>{amtU(o.capital, market)}</strong><small>≥ {o.floor}% floor · {days(o.minBlocks)}–{days(o.maxBlocks)}{o.delivery !== 'unit' ? ` · into ${o.delivery} shares` : ''}</small></span>
+              <span><strong>{amtU(o.capital, market)}</strong><small>≥ {o.floor}% floor · {days(o.minBlocks)}–{days(o.maxBlocks)}{o.delivery !== 'unit' ? ` · into ${o.delivery} shares` : ''}{o.legacy ? ' · Legacy' : ''}</small></span>
               <span><strong>{pct(offerYieldAt(o, side === 'borrow' ? D : pos ? pD : o.minBlocks))}</strong><small>Requires at {days(side === 'borrow' ? D : pos ? pD : o.minBlocks)}</small></span><Icon name="chevron" size={15} />
             </Link>)}
             {((side === 'lend' && !exploreAsks.length) || (side !== 'lend' && !exploreBids.length)) && <div className={s.simpleEmpty}><Icon name="search" size={20} /><strong>{side === 'lend' ? 'No asks within these settings.' : 'No single offer within these settings.'}</strong><p>You can still continue and post your own terms.</p></div>}

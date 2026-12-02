@@ -84,6 +84,7 @@ const state = {
 let noticeSeq = 0;
 let lastSeenActivityId = null;
 let verifiedLoaded = false;
+let lastApiKey = api.getApiKey() || '';
 const queriedTokens = new Set([SIGUSD_ID]);
 const pendingTokenIds = new Set();
 let tokenFlushTimer = null;
@@ -91,7 +92,34 @@ let tokenFlushTimer = null;
 const listeners = new Set();
 let pollTimer = null;
 let pollInFlight = false;
+let pollPendingForce = false;
 let initialized = false;
+
+function resetQueriedTokens() {
+  queriedTokens.clear();
+  queriedTokens.add(SIGUSD_ID);
+}
+
+function clearPortfolioState() {
+  state.portfolioLoaded = false;
+  state.rawPortfolio = null;
+  state.wallet = { ...EMPTY_WALLET };
+  state.positions = [];
+  state.openOrders = [];
+  state.openAsks = [];
+  state.openOffers = [];
+  state.openLots = [];
+  state.mintRequests = [];
+  state.wrapRequests = [];
+  state.wraps = [];
+  state.unrealized = { SigUSD: 0, ERG: 0 };
+  state.realized = { SigUSD: 0, ERG: 0 };
+  state.attention = 0;
+  state.activity = [];
+  state.activityStatus = 'off';
+  state.activityNext = null;
+  lastSeenActivityId = null;
+}
 
 function snapshot() {
   return { ...state };
@@ -166,6 +194,7 @@ async function flushTokens() {
   const ids = [...pendingTokenIds].filter(id => isHex64(id) && !queriedTokens.has(id));
   pendingTokenIds.clear();
   if (!ids.length) return;
+  const reqKey = api.getApiKey() || '';
   ids.forEach(id => queriedTokens.add(id));
 
   let changed = false;
@@ -174,6 +203,7 @@ async function flushTokens() {
     const chunk = ids.slice(i, i + 50);
     try {
       const res = await api.lookupAssets(chunk);
+      if ((api.getApiKey() || '') !== reqKey) return;
       const map = res?.tokens || {};
       const nested = [];
       for (const [rawId, info] of Object.entries(map)) {
@@ -273,6 +303,7 @@ async function fetchSecondary(forcePortfolio = false) {
         queueTokens(collectTokenIds(res));
       }).catch(e => {
         if (e?.status === 403 || e?.status === 401) {
+          clearPortfolioState();
           state.portfolioAuthError = e.message;
         }
       }),
@@ -299,23 +330,8 @@ async function fetchSecondary(forcePortfolio = false) {
     );
   } else if (forcePortfolio || state.portfolioLoaded) {
     state.needsApiKey = true;
-    state.portfolioLoaded = false;
     state.portfolioAuthError = null;
-    state.rawPortfolio = null;
-    state.wallet = { ...EMPTY_WALLET };
-    state.positions = [];
-    state.openOrders = [];
-    state.openAsks = [];
-    state.openOffers = [];
-    state.openLots = [];
-    state.mintRequests = [];
-    state.wrapRequests = [];
-    state.wraps = [];
-    state.unrealized = { SigUSD: 0, ERG: 0 };
-    state.realized = { SigUSD: 0, ERG: 0 };
-    state.attention = 0;
-    state.activity = [];
-    state.activityStatus = 'off';
+    clearPortfolioState();
   } else {
     state.needsApiKey = true;
   }
@@ -325,10 +341,21 @@ async function fetchSecondary(forcePortfolio = false) {
 }
 
 async function poll({ force = false } = {}) {
-  if (typeof window === 'undefined' || pollInFlight) return;
+  if (typeof window === 'undefined') return;
+  if (pollInFlight) {
+    if (force) pollPendingForce = true;
+    return;
+  }
   pollInFlight = true;
   try {
-    const ifRevision = !force && state.connected && state.revision ? state.revision : undefined;
+    const currentKey = api.getApiKey() || '';
+    const keyChanged = currentKey !== lastApiKey;
+    const effectiveForce = force || keyChanged;
+    if (keyChanged) {
+      resetQueriedTokens();
+      lastSeenActivityId = null;
+    }
+    const ifRevision = !effectiveForce && state.connected && state.revision ? state.revision : undefined;
     const res = await api.getInfo({ ifRevision });
     if (res?.notModified) {
       // Even when market revision is unchanged, refresh portfolio if user just entered a key
@@ -363,11 +390,12 @@ async function poll({ force = false } = {}) {
       state.oracle = { ...EMPTY_ORACLE };
     }
     setNow(state.height);
-    if (force || state.revision !== prevRev || !state.portfolioLoaded) {
+    if (effectiveForce || state.revision !== prevRev || !state.portfolioLoaded) {
       loadVerifiedOnce();
-      await fetchSecondary(force);
+      await fetchSecondary(effectiveForce);
     }
-    if (force) state.refreshSeq += 1;
+    lastApiKey = currentKey;
+    if (effectiveForce) state.refreshSeq += 1;
     emit();
   } catch (e) {
     state.connected = false;
@@ -376,6 +404,10 @@ async function poll({ force = false } = {}) {
     emit();
   } finally {
     pollInFlight = false;
+    if (pollPendingForce) {
+      pollPendingForce = false;
+      poll({ force: true });
+    }
   }
 }
 
@@ -390,6 +422,7 @@ function schedulePolling() {
 
 function startStore() {
   if (typeof window === 'undefined') return;
+  const keyChanged = (api.getApiKey() || '') !== lastApiKey;
   if (!initialized) {
     initialized = true;
     try {
@@ -401,7 +434,7 @@ function startStore() {
     state.hasKey = api.hasApiKey();
     state.needsApiKey = !state.hasKey;
   }
-  poll({ force: false });
+  poll({ force: keyChanged });
   schedulePolling();
 }
 
@@ -450,6 +483,7 @@ export const zc = {
     emit();
   },
   async refresh() {
+    resetQueriedTokens();
     schedulePolling();
     await poll({ force: true });
   },

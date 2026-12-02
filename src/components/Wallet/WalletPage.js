@@ -112,17 +112,25 @@ function useNftChecks(candidates, auto) {
 const zcNamed = (t) => typeof t.name === 'string' && t.name.startsWith('ZCS-');
 
 /**
- * SigmaFi ZC checks, once per token id while the page is open: every token off the verified list with `auto`,
- * only those named like ZC tokens without it. A client that cannot answer leaves them unmarked.
+ * SigmaFi ZC checks, once per token id per API key while the page is open: every token off the verified list with
+ * `auto`, only those named like ZC tokens without it. A client that cannot answer leaves them unmarked.
  */
-function useZcChecks(tokens, auto) {
+function useZcChecks(tokens, auto, apiKey) {
   const [zc, setZc] = useState({});
   const asked = useRef(new Set());
+  const lastKey = useRef(apiKey ?? '');
   useEffect(() => {
+    let active = true;
+    const key = apiKey ?? (api.getApiKey() || '');
+    if (lastKey.current !== key) {
+      lastKey.current = key;
+      asked.current.clear();
+      setZc({});
+    }
     const due = tokens
       .filter((t) => !t.verified && (auto || zcNamed(t)) && !asked.current.has(t.tokenId))
       .map((t) => t.tokenId);
-    if (!due.length) return;
+    if (!due.length) return () => { active = false; };
     due.forEach((id) => asked.current.add(id));
     (async () => {
       for (let i = 0; i < due.length; i += api.ZC_LOOKUP_MAX) {
@@ -132,10 +140,12 @@ function useZcChecks(tokens, auto) {
         } catch {
           return;
         }
+        if (!active) return;
         setZc((prev) => ({ ...prev, ...answer?.tokens }));
       }
     })();
-  }, [tokens, auto]);
+    return () => { active = false; };
+  }, [tokens, auto, apiKey]);
   return zc;
 }
 
@@ -252,7 +262,7 @@ function NftBar({ auto, onAuto, nft, unchecked, selected, setSelected }) {
   );
 }
 
-function TokensCard({ tokens }) {
+function TokensCard({ tokens, apiKey }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [autoChoice, setAutoChoice] = useState(null);
@@ -262,7 +272,7 @@ function TokensCard({ tokens }) {
   const candidates = useMemo(() => tokens.filter(isNftCandidate), [tokens]);
   const auto = autoChoice ?? tokens.length <= AUTO_CHECK_MAX_TOKENS;
   const nft = useNftChecks(candidates, auto);
-  const zcChecks = useZcChecks(tokens, auto);
+  const zcChecks = useZcChecks(tokens, auto, apiKey);
   const unchecked = candidates.filter((t) => !nft.checks[t.tokenId] && !nft.pending.has(t.tokenId));
   const selectable = auto ? null : new Set(unchecked.map((t) => t.tokenId));
 
@@ -694,6 +704,7 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
 /** The wallet page: what this client's wallet holds, with verified tokens marked and icons where they ship. */
 export default function WalletPage() {
   const [keyed, setKeyed] = useState(false);
+  const [apiKey, setApiKeyValue] = useState('');
   const [balances, setBalances] = useState(null);
   const [rewards, setRewards] = useState(null);
   const [error, setError] = useState(null);
@@ -734,6 +745,7 @@ export default function WalletPage() {
 
   useEffect(() => {
     setKeyed(api.hasApiKey());
+    setApiKeyValue(api.getApiKey());
     setAutoSecs(api.getAutoRefresh());
     refresh();
   }, [refresh]);
@@ -743,11 +755,13 @@ export default function WalletPage() {
   const unlock = (key) => {
     api.setApiKey(key);
     setKeyed(api.hasApiKey());
+    setApiKeyValue(api.getApiKey());
     refresh();
   };
 
   const onSaved = () => {
     setKeyed(api.hasApiKey());
+    setApiKeyValue(api.getApiKey());
     setAutoSecs(api.getAutoRefresh());
     refresh();
   };
@@ -839,7 +853,7 @@ export default function WalletPage() {
 
                   <ArbStakeCard arb={arb} error={arbError} onReclaimed={refresh} />
 
-                  <TokensCard tokens={tokens} />
+                  <TokensCard tokens={tokens} apiKey={apiKey} />
                 </>
               )}
 

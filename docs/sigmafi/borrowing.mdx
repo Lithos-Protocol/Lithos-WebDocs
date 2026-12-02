@@ -158,8 +158,10 @@ after maturity: **Portfolio > Extinguish**, or `POST /sigmafi/zc/bonds/{assetId}
 units of the bond token burn, and the collateral and the fee reserve come back to you. You pay no
 repayment.
 
-You get the unit by buying it, for example at a discount from an ask. Listings that sell a claim on your
-own loan carry `borrowedByMe` in the API and **Your loan** in the panel, with a **Buy back** action:
+You get the unit by buying it, for example at a discount from an ask. On public market reads, passing the
+`api_key` header populates `mine` and `borrowedByMe` (the panel attaches it automatically once your API key
+is set in Settings), marking listings that sell a claim on your own loan as **Your loan** with a **Buy back**
+action:
 
 - Buy the unit first, then extinguish from **Portfolio** or the bond's page.
 - A yield-priced ask reads the live bond while you buy, so the purchase and the extinguish are always

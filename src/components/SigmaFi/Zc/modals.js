@@ -326,9 +326,10 @@ export function BatchLendModal({ market, items, spent, avg, onClose }) {
 /* ---------- OfferPeek ---------- */
 export function OfferPeek({ offer, st, T, onClose }) {
   const need = offerYieldAt(offer, T);
-  return <Modal title="Lend offer" eyebrow={`${offer.market} · ${short(offer.id)}`} onClose={onClose}
+  return <Modal title={offer.legacy ? <>Lend offer <Tag tone="warn" title="Pre-upgrade LendOffer contract">Legacy</Tag></> : 'Lend offer'} eyebrow={`${offer.market} · ${short(offer.id)}`} onClose={onClose}
     footer={<><Link className={`${s.btn} ${s.btn_ghost}`} to={`${ROOT}/create?type=sell&match=${offer.id}`} onClick={onClose}>Sell a bond into it</Link><Link className={`${s.btn} ${s.btn_ask}`} to={`${ROOT}/create?type=borrow&match=${offer.id}`} onClick={onClose}>Borrow from it</Link></>}>
     <Hero label={`Asks at least, at ${days(T)}`} value={need == null ? 'Outside window' : pct(need)} tone="bid" sub={`Never under ${pct(offer.minYield)}`} />
+    {offer.legacy && <Callout tone="warn" icon="alert">Pre-upgrade LendOffer contract. Still viewable and matchable; the owner should cancel and recreate it on the upgraded contract.</Callout>}
     <div style={{ padding: '0 2px' }}><Spark points={offer.points} w={400} h={56} /></div>
     <KV rows={[
       ['Capital', amtU(offer.capital, offer.market)], ['Maturities', `${days(offer.minBlocks)} – ${days(offer.maxBlocks)}`],

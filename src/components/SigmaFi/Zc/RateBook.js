@@ -441,7 +441,7 @@ function Orders({ tab, setTab, sort, setSort, asksRes, offersRes, st, sel, follo
         {bids.map(o => {
           const x = offerInfo(o);
           return <tr key={o.id} className={`${x.usable ? '' : s.rowPaused} ${sel?.id === o.id ? s.sel : ''}`} onClick={() => onBid(o.id)}>
-            <td><div className={s.typeCell}><OfferMark size={26} market={o.market} /><span><span className={s.mono}>{o.id.slice(0, 6)}</span><small>{o.delivery === 'unit' ? 'Bond units' : 'Into shares'}{o.owner ? ' · yours' : ''}{o.pending ? ' · pending' : ''}</small></span></div></td>
+            <td><div className={s.typeCell}><OfferMark size={26} market={o.market} /><span><span className={s.mono}>{o.id.slice(0, 6)}</span>{o.legacy && <> <Tag tone="warn" title="Pre-upgrade LendOffer contract">Legacy</Tag></>}<small>{o.delivery === 'unit' ? 'Bond units' : 'Into shares'}{o.owner ? ' · yours' : ''}{o.pending ? ' · pending' : ''}</small></span></div></td>
             <td className={`${s.r} ${s.mono} ${s.bid}`}>{pct(o.minYield)}</td>
             <td><Spark points={o.points} w={56} /></td>
             <td className={`${s.r} ${s.mono}`}>{amt(o.capital, o.market)}</td>

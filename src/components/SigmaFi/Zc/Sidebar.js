@@ -9,7 +9,7 @@ import { DAY, MIN_MATURITY, coverage, liquidationPrice, offerYieldAt, askQuote, 
 import Chart, { niceDomain } from './Chart';
 import { BondMark, Button, Coin, Cover, Icon, NumIn, Seg, Tabs, Tag, Tip, Dur, When, Label } from './ui';
 import { pct, amt, amtU, days, num, short, compact, axisFromNow, axisDays, durLong, blocksShort, unit } from './format';
-import { LotItems } from './modals';
+import { Callout, LotItems } from './modals';
 import { KIND, OfferMark, pricingName, RATE_HELP } from './bits';
 import { ROOT, useNav } from './Shell';
 import s from './zc.module.css';
@@ -146,9 +146,15 @@ export function BidPanel({ offer, st, T, range, onClose }) {
     <div className={s.sideHead}>
       <OfferMark size={32} market={m} />
       <span><strong>Lend offer · {m}</strong><small>{offer.delivery === 'unit' ? 'Buys bond units' : `Delivers ${offer.delivery} shares`} · {short(offer.id)}</small></span>
+      {offer.legacy && <Tag tone="warn" title="Pre-upgrade LendOffer contract">Legacy</Tag>}
       <Tag tone={offer.owner ? 'ask' : info.ok ? 'bid' : 'warn'}>{offer.pending ? 'Pending' : offer.owner ? 'Yours' : info.ok ? 'Bidding' : info.reason}</Tag>
       <button className={s.iconBtn} onClick={onClose} aria-label="Close and show the order ticket" title="Back to the order ticket"><Icon name="close" size={15} /></button>
     </div>
+    {offer.legacy && <Callout tone="warn" icon="alert">
+      {offer.owner
+        ? 'Pre-upgrade LendOffer contract. Still matchable and cancellable; cancel and recreate it on the upgraded contract.'
+        : 'Pre-upgrade LendOffer contract. Still viewable and matchable; the owner should cancel and recreate it on the upgraded contract.'}
+    </Callout>}
     <div className={s.sideNumbers}>
       <div><span><Label tip="The least APR this offer accepts. Its curve rolls with time: a bond with 30 days left always meets the 30-day point.">{range ? `Accepts from, ≤ ${days(T)}` : `Accepts at ${days(T)}`}</Label></span><strong className={s.bid}>{need == null ? '—' : pct(need)}</strong><small>{need == null ? 'Outside its maturities' : `never under ${pct(offer.minYield)}`}</small></div>
       <div><span>Capital</span><strong>{compact(offer.capital)}<small>{m}</small></strong><small>{buys.length} ask{buys.length === 1 ? '' : 's'} clear it now</small></div>

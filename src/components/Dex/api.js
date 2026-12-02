@@ -313,17 +313,17 @@ function qs(params) {
   return s ? `?${s}` : '';
 }
 
-async function req(path, { method = 'GET', body, auth = false, query } = {}) {
+async function req(path, { method = 'GET', body, auth = false, optionalAuth = false, query } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (auth) {
+  if (auth || optionalAuth) {
     const key = getApiKey();
-    if (!key) {
+    if (auth && !key) {
       // Worth saying why it is missing: the usual cause is a refresh, not a
       // user who never entered one.
       throw new ApiError('API key required for this action. Add one under Settings.', 401);
     }
-    headers['api_key'] = key;
+    if (key) headers['api_key'] = key;
   }
 
   const url = `${getBaseUrl()}${path}${qs(query)}`;

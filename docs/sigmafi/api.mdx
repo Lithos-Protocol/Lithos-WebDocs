@@ -30,7 +30,12 @@ You need the following:
   Setting the key is covered in [Node connection and security](../configuration/node.mdx#client-api-security).
 
 The following need no key: every read of the book, `POST /sigmafi/zc/assets`, `POST /sigmafi/zc/simulate`
-and every `/check` preview that does not read your wallet. The following need the key:
+and every `/check` preview that does not read your wallet. On those public book reads and
+`POST /sigmafi/zc/assets`, passing the `api_key` header is optional and populates `mine` and `borrowedByMe`
+(marking boxes owned by, or backing a live loan borrowed by, this wallet); invalid keys on optional-auth
+reads are ignored rather than returning `403`. Passing `api_key` on open `/check` previews and
+`POST /sigmafi/zc/simulate` also uses the authenticated preview pool (and identifies outputs returning to
+this wallet on open checks). The following require the key:
 `GET /sigmafi/zc/portfolio`, `GET /sigmafi/zc/activity`, every write that sends, and the `/check` previews
 of repay, add collateral, extinguish, claim, wrap, unwrap and cancel, since each reads what your wallet holds.
 
@@ -62,8 +67,8 @@ The read routes are the following:
 | Route | Returns |
 |---|---|
 | `GET /sigmafi/zc/info` | The snapshot every read answers from: the oracle, each market's contract tree hashes, template hashes and addresses, each expression's hash, the zcs1 defaults and the pinned Sigma-Finance-V2 commit |
-| `GET /sigmafi/zc/markets/{market}/asks` | Borrow orders and asks in one market, each with its quote now, status, checks and `borrowedByMe` |
-| `GET /sigmafi/zc/markets/{market}/offers` | Lend offers with their curves, budgets, current batcher reward and status |
+| `GET /sigmafi/zc/markets/{market}/asks` | Borrow orders and asks in one market, each with its quote now, status, checks, and (when authenticated with `api_key`) `mine` and `borrowedByMe` |
+| `GET /sigmafi/zc/markets/{market}/offers` | Lend offers with their curves, budgets, current batcher reward and status (plus `mine` with `api_key`, and `legacy: true` on pre-upgrade `LendOffer` boxes) |
 | `GET /sigmafi/zc/markets/{market}/curves` | The best bid line, the ask dots and line, and market totals, computed by the batcher's own rules |
 | `GET /sigmafi/zc/markets/{market}/orderbook` | Asks and bids around a maturity. A bid and an ask are compared only at the same maturity |
 | `GET /sigmafi/zc/markets/{market}/fills` | New bonds and ask purchases, newest first, with values at the fill |
@@ -71,14 +76,16 @@ The read routes are the following:
 | `GET /sigmafi/zc/auctions` | Open lot auctions and share-vault auctions, with what a buyer pays now |
 | `GET /sigmafi/zc/lookup/{id}` | Any ZC box, bond token, share token or wrap receipt: its record, the current box of its chain, any pending spend, and its checks |
 | `GET /sigmafi/zc/search?q=` | Open boxes and tokens whose id starts with at least 4 hex characters |
-| `POST /sigmafi/zc/assets` | Up to 50 token ids, each with its name, decimals and, for SigmaFi tokens, its proven origin |
+| `POST /sigmafi/zc/assets` | Up to 50 token ids, each with its name, decimals and, for SigmaFi tokens, its proven origin (plus `mine` and `borrowedByMe` when authenticated with `api_key`) |
 | `POST /sigmafi/zc/simulate` | Runs the zcs1 batch with a draft order, offer or ask added, or prices a wallet lend across the best sources |
 | `GET /sigmafi/zc/portfolio` | Every bond unit and share token your wallet holds, with cost, mark and the actions open now, and the loans you borrow on |
 | `GET /sigmafi/zc/activity` | Your wallet's SigmaFi events, newest first, led by pending ones from the mempool |
 
 Lists page with `limit`, from 1 to 200 and 50 by default, and `cursor`, the `next` value of the last page.
 `POST /sigmafi/zc/simulate` allows 5 calls at once per caller, then 1 a second, and answers `429` past
-that.
+that. Pre-upgrade live `LendOffer` boxes remain tracked, viewable, matchable, and cancellable and carry
+`legacy: true` on offer records (including `offers`, `lookup`, and `portfolio`); new offers created via
+`POST /sigmafi/zc/offers` always use the upgraded `LendOffer` contract.
 
 ### Polling without waste
 

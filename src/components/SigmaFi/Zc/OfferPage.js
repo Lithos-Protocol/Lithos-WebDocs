@@ -93,7 +93,7 @@ function OfferTerms({ st, offer, lookup }) {
   const checks = offer.checks?.length
     ? offer.checks.map(c => [CHECK_LABELS[c.key] || c.key, c.ok !== false, c.detail || 'Not looked up yet'])
     : [
-        ['Script', true, 'LendOffer · standard'],
+        ['Script', true, offer.legacy ? 'LendOffer · legacy' : 'LendOffer · standard'],
         ['Curve', validCurve(offer.points), `${offer.points.length} points · maturities strictly increasing`],
         ['Floor', offer.floor >= 125, `Cover ≥ ${offer.floor}% · oracle ≤ ${offer.oracleAge} blocks`],
         ['Fee', offer.fee >= 0.002, `${offer.fee} ERG`],
@@ -102,7 +102,7 @@ function OfferTerms({ st, offer, lookup }) {
 
   return <>
     <Hero mark={<HoloMark size={72} variant="shine"><OfferMark size={72} market={m} /></HoloMark>} title="Lend offer" sub={m} id={offer.id}
-      tags={<><Tag tone={info.ok ? 'bid' : 'warn'}>{offer.pending ? 'Pending' : info.ok ? 'Bidding' : info.reason}</Tag><Tag tone="line">{offer.delivery === 'unit' ? 'Bond units' : `${offer.delivery} shares`}</Tag>{offer.owner && <Tag tone="ask">Yours</Tag>}</>}
+      tags={<><Tag tone={info.ok ? 'bid' : 'warn'}>{offer.pending ? 'Pending' : info.ok ? 'Bidding' : info.reason}</Tag><Tag tone="line">{offer.delivery === 'unit' ? 'Bond units' : `${offer.delivery} shares`}</Tag>{offer.legacy && <Tag tone="warn" title="Pre-upgrade LendOffer contract">Legacy</Tag>}{offer.owner && <Tag tone="ask">Yours</Tag>}</>}
       stats={[
         ['Capital left', <>{amt(offer.capital, m)}<small>{m}</small></>, 'ready to lend', 'bid'],
         ['Minimum APR', pct(offer.minYield), 'a floor under the whole curve', 'ask'],
@@ -117,6 +117,11 @@ function OfferTerms({ st, offer, lookup }) {
         <span><Icon name="clock" size={13} />Expires <b><When h={offer.expiry} /> · <Dur b={Math.max(0, offer.expiry - h)} /></b></span>
       </div>
     </Hero>
+    {offer.legacy && <div style={{ marginBottom: 12 }}><Callout tone="warn" icon="alert">
+      {offer.owner
+        ? 'This offer uses the pre-upgrade LendOffer contract. It remains viewable, matchable and cancellable — cancel and recreate it to move onto the upgraded LendOffer contract.'
+        : 'This offer uses the pre-upgrade LendOffer contract. It remains viewable and matchable; the owner should cancel and recreate it on the upgraded LendOffer contract.'}
+    </Callout></div>}
     {lookup?.current && lookup.current !== offer.id && <Callout icon="info">Showing the current continuation box for this offer chain.</Callout>}
     <div className={`${s.studio} ${s.asset}`}>
       <div className={s.studioMain}>

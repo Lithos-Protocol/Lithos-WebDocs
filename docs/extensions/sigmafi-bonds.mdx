@@ -90,9 +90,11 @@ If a borrower buys back (or otherwise holds) the circulating bond unit for their
 - **Full release:** Returns the locked collateral ERG, collateral tokens, and the lender's liquidation fee
   reserve straight back to the borrower's wallet (less the miner fee).
 - **Spotting your own debt on the market:** Market reads (`asks`, `orderbook`, `curves`, `auctions`,
-  `search`, `lookup`, `portfolio`) expose a `borrowedByMe` flag whenever a listed bond unit, share lot, or
-  sale-auction lot backs a live bond this wallet borrowed for. In the web panel these listings are marked
-  **Your loan** with a **Buy back** action.
+  `search`, `lookup`, `POST /sigmafi/zc/assets`) work without a key and populate `mine` and `borrowedByMe`
+  when authenticated with the `api_key` header (and `portfolio` always requires `api_key`), flagging any
+  listed bond unit, share lot, or sale-auction lot backing a live bond this wallet borrowed for. In the web
+  panel, once your API key is entered in Settings, these listings are marked **Your loan** with a
+  **Buy back** action.
   - Buying from a `PricedAsk` requires the live bond as a data input, so buyback and extinguish run as two
     transactions: buy the unit first, then extinguish from **Portfolio** or the bond page.
   - If the bond was split into fractional shares, acquiring all 100 shares (100,000,000 raw units at the

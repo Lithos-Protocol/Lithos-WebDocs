@@ -147,6 +147,14 @@ following order:
 4. If someone else finds the block, the client checks the chain within a minute. If the work is still
    undone, the client sends the fee-paying copy and stops offering the transaction to your blocks.
 
+**Payouts stay in your blocks longer so one Lithos block can pay every miner at once.** Once a rollup
+enters payout, funded mempool broadcasts are withheld for `payoutBroadcastAfterBlocks` (32 blocks by
+default) plus a deterministic per-(rollup, miner) jitter of up to `payoutBroadcastJitterBlocks - 1`
+blocks (7 by default). During that window, the client keeps offering a fee-less batched payout (up to
+`payoutMaxBatchSize` miners, 128 by default) on every block rather than releasing it after one missed
+block; only if no Lithos block settles the rollup before the window ends does the funded copy go to the
+mempool.
+
 NISP submissions and fraud proofs must land before a fixed window closes. Any with 10 blocks or fewer
 left, about 20 minutes at Ergo's 2-minute block time, are sent with a fee at once, whatever your block
 carries.
@@ -201,6 +209,7 @@ its rollup's id:
 | Log line | What it means |
 |---|---|
 | `Holding N rollup stub(s) back from the funded path…` | Your block carries these rollup transactions, so their fee-paying copies wait |
+| `Withholding payout broadcast for rollup … until height …` | A rollup payout is inside its broadcast-withholding window and is being offered fee-less as a batched payout in Lithos candidate blocks |
 | `Releasing N rollup stub(s) to the funded path…` | The block passed without them, so their fee-paying copies go out now |
 | `Node left N of M requested transaction(s) out of candidate…` | Your node left these transactions out of your block. A `Not included transaction` line in the node's log gives the reason, and no such line means one of the transaction's inputs was missing or already spent |
 | `Node left N transaction(s) out of block H, and the top-up spending their outputs with them…` | Your node refused an inserted transaction, which also invalidates the top-up collecting its revenue. The client mines the genesis transaction alone for a moment, then rebuilds the package without that transaction, up to twice per block |

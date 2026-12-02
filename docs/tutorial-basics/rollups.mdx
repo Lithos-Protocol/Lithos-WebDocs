@@ -754,16 +754,19 @@ entries still in the tree.
 
 ### Paying many miners in one transaction
 
-**The payout contract supports batches.** `CTX_KEY_DATA` is a collection, the lookup and removal are
-batch proofs, and every condition folds over the whole batch. Because the tree holds 40-byte commitments
-rather than NISPs, batch proofs stay small: batches of 1, 2, 8, 32, 128 and 256 keys all serialize
-inside the 65,535-byte context variable limit.
+**The payout contract supports batches, and the Lithos client uses them.** `CTX_KEY_DATA` is a
+collection, the lookup and removal are batch proofs, and every condition folds over the whole batch.
+Because the tree holds 40-byte commitments rather than NISPs, batch proofs stay small: batches of 1, 2,
+8, 32, 128 and 256 keys all serialize inside the 65,535-byte context variable limit.
 
-:::info The client currently pays one miner per transaction
-The Lithos client builds a payout for its own miner only, naming a single key. The batch capacity is
-available in the contract and unused off-chain. A client that paid many miners at once, including other
-people's, would settle a rollup in far fewer transactions. This may be added in future client versions.
-:::
+While syncing blocks and bootstrapping the Miner Dictionary, the client extracts and stores verified
+payout propositions from Miner Dictionary registrations (`CTX_SIGNER` var 1) and NISP submissions
+(`CTX_SIGNER` var 0), checking `blake2b256(propositionBytes) == minerHash` on both write and read.
+When building a payout transaction, the client pays its own miner first and packs up to
+`stratum.candidate.sources.rollups.payoutMaxBatchSize` miners (`128` by default) into one transaction,
+adaptively halving the batch size down to `1` if the transaction exceeds byte or execution cost limits.
+Paired with [payout broadcast withholding](../configuration/candidate.mdx#rollup-work), a single Lithos
+block can settle an entire rollup for every miner in one fee-less transaction.
 
 ## Next steps
 

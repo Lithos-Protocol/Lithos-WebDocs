@@ -347,6 +347,8 @@
 .threeCols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 
 /* ---------- Modals ---------- */
+/* A modal's own .app scope at the end of the body: the theme without the page's box */
+.portalRoot { position: static; min-height: 0; padding: 0; background: none; }
 .modalBack { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; padding: 20px; background: rgba(5, 6, 10, .62); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fade .2s var(--ease); }
 .modal { position: relative; width: min(448px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; background: radial-gradient(ellipse at 100% 0, rgba(140, 108, 218, .08), transparent 60%), #12151f; border: 1px solid rgba(183, 166, 250, .22); border-radius: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .05); animation: modalIn .3s var(--ease); }
 @keyframes modalIn { from { opacity: 0; transform: translateY(10px) scale(.985); } }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import { tokenIconPath, tokenIconPlated } from '../Wallet/tokenIcons';
 import s from './dexv2.module.css';
@@ -162,7 +163,11 @@ export function useDismiss(ref, open, close) {
   }, [open, ref]);
 }
 
-/* A centred modal with SigmaFi's lit top edge. Escape and the backdrop close it; focus moves into it on open. */
+/*
+ * A centred modal with SigmaFi's lit top edge. Escape and the backdrop close it; focus moves into it on open.
+ * It renders at the end of the body, inside its own .app scope, so no panel's stacking context or
+ * transformed ancestor can cover or shift it.
+ */
 export function Modal({ title, eyebrow, onClose, children, foot, wide }) {
   const ref = useRef(null);
   const closeRef = useRef(onClose);
@@ -176,22 +181,26 @@ export function Modal({ title, eyebrow, onClose, children, foot, wide }) {
     first?.focus();
     return () => document.removeEventListener('keydown', key);
   }, []);
-  return (
-    <div className={s.modalBack} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`${s.modal} ${wide ? s.modalWide : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
-        <div className={s.modalHead}>
-          <div>
-            {eyebrow && <span className={s.eyebrow}>{eyebrow}</span>}
-            <h2>{title}</h2>
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className={`${s.app} ${s.portalRoot}`}>
+      <div className={s.modalBack} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div className={`${s.modal} ${wide ? s.modalWide : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+          <div className={s.modalHead}>
+            <div>
+              {eyebrow && <span className={s.eyebrow}>{eyebrow}</span>}
+              <h2>{title}</h2>
+            </div>
+            <button type="button" className={s.iconBtn} onClick={onClose} aria-label="Close" data-close>
+              <Icon name="close" size={16} />
+            </button>
           </div>
-          <button type="button" className={s.iconBtn} onClick={onClose} aria-label="Close" data-close>
-            <Icon name="close" size={16} />
-          </button>
+          <div className={s.modalBody}>{children}</div>
+          {foot && <div className={s.modalFoot}>{foot}</div>}
         </div>
-        <div className={s.modalBody}>{children}</div>
-        {foot && <div className={s.modalFoot}>{foot}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

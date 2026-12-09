@@ -1,0 +1,451 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from '@docusaurus/Link';
+import Shell, { V2_ROOT } from './Shell';
+import * as api from './api';
+import { dx } from './store';
+import { TokenModal } from './Overlays';
+import { Callout, Icon, PairIcons, Tag, TokenIcon } from './ui';
+import { decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, parseRaw, shortId, toNum } from './math';
+import s from './dexv2.module.css';
+
+const STEPS = [
+  { n: 1, label: 'Choose pair', sub: 'Select the two assets' },
+  { n: 2, label: 'Liquidity & fees', sub: 'Initial reserves and fee bounds' },
+  { n: 3, label: 'Review & broadcast', sub: 'Confirm and send 5 creation stages' },
+];
+
+function CreatePoolView({ st }) {
+  const [step, setStep] = useState(1);
+  const [tokenX, setTokenX] = useState('ERG');
+  const [tokenY, setTokenY] = useState(() => {
+    // Prefer a token without an ERG pair (like rsETH) if available, otherwise LIT
+    const rsEth = Object.values(st.tokens || {}).find((t) => t.ticker === 'rsETH');
+    return rsEth?.tokenId || st.litTokenId;
+  });
+  const userPickedRef = useRef(false);
+  const [picking, setPicking] = useState(null);
+
+  useEffect(() => {
+    if (userPickedRef.current || step !== 1) return;
+    const rsEth = Object.values(st.tokens || {}).find((t) => t.ticker === 'rsETH');
+    if (rsEth && tokenY === st.litTokenId) {
+      setTokenY(rsEth.tokenId);
+    }
+  }, [st.tokens, st.litTokenId, step, tokenY]);
+
+  const [amtXStr, setAmtXStr] = useState('');
+  const [amtYStr, setAmtYStr] = useState('');
+  const [protPct, setProtPct] = useState('0.45');
+  const [pubPct, setPubPct] = useState('1.00');
+  const [protPaidPct, setProtPaidPct] = useState('0.15');
+  const [pubPaidPct, setPubPaidPct] = useState('0.20');
+
+  const [checkQuote, setCheckQuote] = useState(null);
+  const [checkErr, setCheckErr] = useState(null);
+  const [checking, setChecking] = useState(false);
+
+  const [ackLocked, setAckLocked] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createErr, setCreateErr] = useState(null);
+  const [created, setCreated] = useState(null);
+
+  const tokX = st.tokens[tokenX] ?? { tokenId: tokenX, ticker: shortId(tokenX, 4, 2), name: '', decimals: 0 };
+  const tokY = st.tokens[tokenY] ?? { tokenId: tokenY, ticker: shortId(tokenY, 4, 2), name: '', decimals: 0 };
+  const decX = decimalsOf(tokX);
+  const decY = decimalsOf(tokY);
+  const rawX = useMemo(() => parseRaw(amtXStr, decX) ?? 0n, [amtXStr, decX]);
+  const rawY = useMemo(() => parseRaw(amtYStr, decY) ?? 0n, [amtYStr, decY]);
+
+  const policyStrings = useMemo(() => {
+    const pubBps = Math.max(10, Math.min(500, Math.round((parseFloat(pubPct) || 1) * 100)));
+    const protBps = Math.max(0, Math.min(pubBps, Math.round((parseFloat(protPct) || 0.45) * 100)));
+    const pubPaid = Math.max(0, Math.min(pubBps, Math.round((parseFloat(pubPaidPct) || 0.2) * 100)));
+    const protPaid = Math.max(0, Math.min(protBps, Math.round((parseFloat(protPaidPct) || 0.15) * 100)));
+    return [String(10000 - pubBps), String(10000 - protBps), String(pubPaid), String(protPaid)];
+  }, [pubPct, protPct, pubPaidPct, protPaidPct]);
+
+  // Run POST /dex/v2/pools/create/check on step 2 or 3 when amounts are positive
+  useEffect(() => {
+    if (step < 2 || rawX <= 0n || rawY <= 0n || tokenX === tokenY) {
+      setCheckQuote(null);
+      setCheckErr(null);
+      return undefined;
+    }
+    const ac = new AbortController();
+    setChecking(true);
+    const t = setTimeout(() => {
+      api
+        .checkCreatePool(
+          {
+            tokenX,
+            tokenY,
+            amountX: String(rawX),
+            amountY: String(rawY),
+            policy: policyStrings,
+          },
+          { signal: ac.signal },
+        )
+        .then((res) => {
+          setCheckQuote(res);
+          setCheckErr(null);
+        })
+        .catch((e) => {
+          if (e?.name !== 'AbortError') {
+            setCheckQuote(null);
+            setCheckErr(e?.message || 'Pool parameters rejected.');
+          }
+        })
+        .finally(() => setChecking(false));
+    }, 260);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [step, tokenX, tokenY, rawX, rawY, policyStrings]);
+
+  const pickToken = (id) => {
+    userPickedRef.current = true;
+    if (picking === 'x') {
+      if (id === tokenY) setTokenY(tokenX);
+      setTokenX(id);
+    } else {
+      if (id === tokenX) setTokenX(tokenY);
+      setTokenY(id);
+    }
+    setPicking(null);
+  };
+
+  const handleCreate = async () => {
+    if (!ackLocked || !checkQuote) return;
+    setCreating(true);
+    setCreateErr(null);
+    try {
+      const res = await api.createPool({
+        tokenX,
+        tokenY,
+        amountX: String(rawX),
+        amountY: String(rawY),
+        policy: policyStrings,
+        acknowledgeLocked: true,
+      });
+      setCreated(res);
+      dx.notify('V2 pool created', `Pool ${shortId(res.poolNft, 8, 6)} broadcast across 5 stages.`);
+      await dx.refresh();
+    } catch (e) {
+      setCreateErr(e?.message || 'Pool creation failed.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const initialPrice = rawX > 0n && rawY > 0n ? toNum(rawY, decY) / toNum(rawX, decX) : 0;
+
+  return (
+    <div className={s.pageStack}>
+      <div className={s.pageHead}>
+        <div>
+          <div className={s.poolCrumb}>
+            <Link to={`${V2_ROOT}/pools`} className={s.quiet}>
+              Pools
+            </Link>
+            <Icon name="right" size={13} />
+            <span>Create pool</span>
+          </div>
+          <h1>Create full-range pool</h1>
+          <p>Launch a genesis-verified LithosDex V2 full-range pool through the staged creation contract.</p>
+        </div>
+      </div>
+
+      {/* Three-step lit-steps indicator */}
+      <ol className={s.litSteps} aria-label="Creation steps">
+        {STEPS.map((stItem) => {
+          const isDone = step > stItem.n || !!created;
+          const isNow = step === stItem.n && !created;
+          return (
+            <li
+              key={stItem.n}
+              className={`${s.litStep} ${isDone ? s.litDone : ''} ${isNow ? s.litNow : ''}`}
+              onClick={() => !created && stItem.n < step && setStep(stItem.n)}
+            >
+              <span className={s.litNum}>{isDone ? <Icon name="check" size={13} stroke={2.4} /> : stItem.n}</span>
+              <div>
+                <strong>{stItem.label}</strong>
+                <small>{stItem.sub}</small>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className={s.wizardGrid}>
+        <section className={s.card}>
+          {created ? (
+            <div className={s.liqStack}>
+              <Callout tone="good" icon="check">
+                <strong>Pool created and broadcast!</strong> All five creation stages have been submitted to the node.
+              </Callout>
+
+              <dl className={s.rows}>
+                <div>
+                  <dt>Pool NFT</dt>
+                  <dd>{shortId(created.poolNft, 10, 8)}</dd>
+                </div>
+                <div>
+                  <dt>Vault NFT</dt>
+                  <dd>{shortId(created.vaultNft, 10, 8)}</dd>
+                </div>
+                <div>
+                  <dt>Your owner NFT</dt>
+                  <dd>{shortId(created.ownerNft, 10, 8)}</dd>
+                </div>
+              </dl>
+
+              <div className={s.stageList}>
+                {(created.steps || []).map((stRow, idx) => (
+                  <div key={stRow.step} className={s.stageRow}>
+                    <span className={s.stageIdx}>{idx + 1}</span>
+                    <span className={s.stageName}>{stRow.step}</span>
+                    <span className={s.stageTx}>{shortId(stRow.txId, 6, 4)}</span>
+                    <Tag tone={stRow.outcome === 'accepted' ? 'good' : 'warn'}>{stRow.outcome}</Tag>
+                  </div>
+                ))}
+              </div>
+
+              <Link to={`${V2_ROOT}/pool?id=${encodeURIComponent(created.poolNft)}`} className={s.ctaLink}>
+                Open new pool
+              </Link>
+            </div>
+          ) : step === 1 ? (
+            <div className={s.liqStack}>
+              <div className={s.cardHead}>
+                <h2>1. Choose the pair</h2>
+              </div>
+              <div className={s.twoCols}>
+                <button type="button" className={s.pairPickCard} onClick={() => setPicking('x')}>
+                  <TokenIcon id={tokenX} ticker={tokX.ticker} size={32} />
+                  <div>
+                    <strong>{tokX.ticker}</strong>
+                    <small>{tokX.name}</small>
+                  </div>
+                  <Icon name="down" size={16} />
+                </button>
+                <button type="button" className={s.pairPickCard} onClick={() => setPicking('y')}>
+                  <TokenIcon id={tokenY} ticker={tokY.ticker} size={32} />
+                  <div>
+                    <strong>{tokY.ticker}</strong>
+                    <small>{tokY.name}</small>
+                  </div>
+                  <Icon name="down" size={16} />
+                </button>
+              </div>
+              <p className={s.popNote}>
+                The client canonicalizes pair order on chain (ERG is always X; on token/token pairs the lower signed
+                token ID is X).
+              </p>
+              <button type="button" className={s.cta} disabled={tokenX === tokenY} onClick={() => setStep(2)}>
+                <span>Continue to liquidity & fees</span>
+              </button>
+            </div>
+          ) : step === 2 ? (
+            <div className={s.liqStack}>
+              <div className={s.cardHead}>
+                <h2>2. Liquidity & fees</h2>
+                <button type="button" className={s.quiet} onClick={() => setStep(1)}>
+                  Change pair
+                </button>
+              </div>
+
+              <div className={`${s.field} ${s.fieldPay}`}>
+                <div className={s.fieldTop}>
+                  <label htmlFor="cr-x">Starting {tokX.ticker}</label>
+                  {st.wallet && <span className={s.fieldBal}>Bal {fmtRaw(st.balances[tokenX] ?? 0n, decX)}</span>}
+                </div>
+                <div className={s.fieldMain}>
+                  <input
+                    id="cr-x"
+                    className={s.amount}
+                    inputMode="decimal"
+                    placeholder="0"
+                    value={amtXStr}
+                    onChange={(e) => setAmtXStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                  />
+                  <span className={s.tokenChipStatic}>
+                    <TokenIcon id={tokenX} ticker={tokX.ticker} size={22} />
+                    {tokX.ticker}
+                  </span>
+                </div>
+              </div>
+
+              <div className={`${s.field} ${s.fieldPay}`}>
+                <div className={s.fieldTop}>
+                  <label htmlFor="cr-y">Starting {tokY.ticker}</label>
+                  {st.wallet && <span className={s.fieldBal}>Bal {fmtRaw(st.balances[tokenY] ?? 0n, decY)}</span>}
+                </div>
+                <div className={s.fieldMain}>
+                  <input
+                    id="cr-y"
+                    className={s.amount}
+                    inputMode="decimal"
+                    placeholder="0"
+                    value={amtYStr}
+                    onChange={(e) => setAmtYStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                  />
+                  <span className={s.tokenChipStatic}>
+                    <TokenIcon id={tokenY} ticker={tokY.ticker} size={22} />
+                    {tokY.ticker}
+                  </span>
+                </div>
+              </div>
+
+              {initialPrice > 0 && (
+                <p className={s.popNote}>
+                  Starting price: <strong>1 {tokX.ticker} = {fmtPrice(initialPrice)} {tokY.ticker}</strong>
+                </p>
+              )}
+
+              <div className={s.twoCols}>
+                <div className={s.formField}>
+                  <label className={s.popLabel}>Protected fee % (0–pub)</label>
+                  <input className={s.textIn} value={protPct} onChange={(e) => setProtPct(e.target.value)} />
+                </div>
+                <div className={s.formField}>
+                  <label className={s.popLabel}>Public fee % (0.10–5.00)</label>
+                  <input className={s.textIn} value={pubPct} onChange={(e) => setPubPct(e.target.value)} />
+                </div>
+                <div className={s.formField}>
+                  <label className={s.popLabel}>Protected paid-out %</label>
+                  <input className={s.textIn} value={protPaidPct} onChange={(e) => setProtPaidPct(e.target.value)} />
+                </div>
+                <div className={s.formField}>
+                  <label className={s.popLabel}>Public paid-out %</label>
+                  <input className={s.textIn} value={pubPaidPct} onChange={(e) => setPubPaidPct(e.target.value)} />
+                </div>
+              </div>
+
+              {checkErr && <Callout tone="bad" icon="alert">{checkErr}</Callout>}
+              {(checkQuote?.warnings || []).map((w, i) => (
+                <Callout key={i} tone="warn" icon="alert">
+                  {w}
+                </Callout>
+              ))}
+
+              <button
+                type="button"
+                className={s.cta}
+                disabled={checking || !checkQuote}
+                onClick={() => setStep(3)}
+              >
+                <span>{checking ? 'Validating…' : 'Review & create'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className={s.liqStack}>
+              <div className={s.cardHead}>
+                <h2>3. Review & broadcast</h2>
+                <button type="button" className={s.quiet} onClick={() => setStep(2)}>
+                  Back
+                </button>
+              </div>
+
+              <div className={s.reviewPairBanner}>
+                <PairIcons a={tokenX} b={tokenY} tickerA={tokX.ticker} tickerB={tokY.ticker} size={30} />
+                <div>
+                  <strong>
+                    {tokX.ticker} / {tokY.ticker}
+                  </strong>
+                  <small>Genesis-verified V2 full-range pool</small>
+                </div>
+              </div>
+
+              <dl className={s.rows}>
+                <div>
+                  <dt>Starting reserves</dt>
+                  <dd>
+                    {fmtRaw(rawX, decX)} {tokX.ticker} · {fmtRaw(rawY, decY)} {tokY.ticker}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Fees (protected / public)</dt>
+                  <dd>
+                    {protPct}% ({protPaidPct}% paid out) / {pubPct}% ({pubPaidPct}% paid out)
+                  </dd>
+                </div>
+                <div>
+                  <dt>Creation ERG funded</dt>
+                  <dd>{checkQuote ? `${fmtNanoErg(checkQuote.creationValueNanoErg, 4)} ERG` : '—'}</dd>
+                </div>
+                <div>
+                  <dt>Network fees (5 stages)</dt>
+                  <dd>{checkQuote ? `${fmtNanoErg(checkQuote.networkFeeNanoErg, 4)} ERG` : '0.005 ERG'}</dd>
+                </div>
+              </dl>
+
+              {(checkQuote?.warnings || []).map((w, i) => (
+                <Callout key={i} tone="warn" icon="alert">
+                  {w}
+                </Callout>
+              ))}
+              {createErr && <Callout tone="bad" icon="alert">{createErr}</Callout>}
+
+              <label className={s.checkRow}>
+                <input type="checkbox" checked={ackLocked} onChange={(e) => setAckLocked(e.target.checked)} />
+                <span>
+                  <strong>I understand the starting liquidity stays locked</strong> (the minimum locked supply and
+                  vault cannot be refunded once stage 0 broadcasts; all 5 transactions are pre-signed before sending).
+                </span>
+              </label>
+
+              <button
+                type="button"
+                className={s.cta}
+                disabled={creating || !ackLocked || !checkQuote}
+                onClick={() => (!st.hasKey ? dx.openSettings() : handleCreate())}
+              >
+                <span>
+                  {!st.hasKey
+                    ? 'Connect your client'
+                    : creating
+                      ? 'Pre-signing & broadcasting 5 stages…'
+                      : 'Create pool'}
+                </span>
+              </button>
+            </div>
+          )}
+        </section>
+
+        <aside className={s.wizardAside}>
+          <h3>How V2 pool creation works</h3>
+          <p>
+            Every full-range pool is minted through one staged contract (`LD2_FullRangeCreate`) that proves its pool
+            NFT, vault NFT, provision supply and genesis reserves on chain.
+          </p>
+          <ul className={s.asideNotes}>
+            <li>Your client pre-signs and verifies all 5 transactions before broadcasting stage 0.</li>
+            <li>The creator receives the first provision's owner NFT holding the initial liquidity.</li>
+            <li>Public fees must stay between 0.10% and 5.00%; protected fees at or below public fees.</li>
+          </ul>
+        </aside>
+      </div>
+
+      {picking && (
+        <TokenModal
+          side={picking === 'x' ? 'in' : 'out'}
+          current={picking === 'x' ? tokenX : tokenY}
+          other={null}
+          st={st}
+          onPick={pickToken}
+          onClose={() => setPicking(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** LithosDex V2 Create Pool wizard (`/dex/v2/create`). */
+export default function CreatePoolPage() {
+  return (
+    <Shell view="create" title="Create pool" description="Launch a new genesis-verified LithosDex V2 full-range pool.">
+      {(st) => <CreatePoolView st={st} />}
+    </Shell>
+  );
+}

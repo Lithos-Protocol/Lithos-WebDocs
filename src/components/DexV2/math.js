@@ -1,0 +1,393 @@
+/**
+ * BigInt raw-unit math, formatting, routing reachability, CL virtual-reserve helpers and
+ * Dutch auction curves for LithosDex V2.
+ */
+
+export const NANO_PER_ERG = 1_000_000_000n;
+export const MIN_FEE_NANO = 1_000_000n;
+export const MIN_RENT_NANO = 10_000_000n;
+export const FEE_DENOM = 10_000n;
+
+export const DEFAULT_PARAMS = {
+  minLithosFeeErg: 22_000_000n,
+  minLitTierErg: 10_000_000n,
+  minLitFeeValueErg: 10_000_000n,
+  buyLitUnitErg: 10_000_000n,
+  litFeeCushionBps: 400,
+  publicExecFeeErg: 3_000_000n,
+  defaultExpiryBlocks: 720,
+  defaultMaxDropBps: 200,
+  cowFeeBps: 30,
+  routedTraderBps: 6500,
+  chainExitFeeErg: 22_000_000n,
+  minRentNanoErg: MIN_RENT_NANO,
+  maxStreamChunks: 720,
+};
+
+export function big(v) {
+  if (typeof v === 'bigint') return v;
+  if (v === null || v === undefined || v === '') return 0n;
+  try {
+    return BigInt(typeof v === 'number' ? Math.trunc(v) : String(v).trim());
+  } catch {
+    return 0n;
+  }
+}
+
+export function decimalsOf(token) {
+  if (!token) return 0;
+  if (token === 'ERG' || token.tokenId === 'ERG') return 9;
+  return Number.isFinite(token.decimals) ? token.decimals : 0;
+}
+
+/** Decimal string -> BigInt raw units, truncating beyond decimals. Returns null if invalid. */
+export function parseRaw(str, decimals = 9) {
+  const s = String(str ?? '')
+    .replace(/,/g, '')
+    .trim();
+  if (!s || !/^\d*\.?\d*$/.test(s)) return null;
+  const [w = '', f = ''] = s.split('.');
+  if (w === '' && f === '') return null;
+  const dec = Math.max(0, Math.min(18, decimals));
+  const frac = f.slice(0, dec).padEnd(dec, '0');
+  try {
+    return BigInt(w || '0') * 10n ** BigInt(dec) + BigInt(frac || '0');
+  } catch {
+    return null;
+  }
+}
+
+/** Raw BigInt -> JS display Number (for charts, ERG values, prices). */
+export function toNum(raw, decimals = 9) {
+  const b = big(raw);
+  return Number(b) / 10 ** Math.max(0, decimals);
+}
+
+/** Floor(raw * (1 - slippage)), safe BigInt. */
+export function lessSlippage(raw, slippage) {
+  const v = big(raw);
+  if (v <= 0n) return 0n;
+  const keepBps = BigInt(Math.max(1, Math.round((1 - slippage) * 10000)));
+  const out = (v * keepBps) / 10000n;
+  return out > 0n ? out : 1n;
+}
+
+const nf = (min, max) => new Intl.NumberFormat('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
+
+export function fmtAmt(n) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  const a = Math.abs(n);
+  if (a === 0) return '0';
+  if (a >= 1e6) return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n);
+  if (a >= 1e5) return nf(0, 1).format(n);
+  if (a >= 1000) return nf(0, 2).format(n);
+  if (a >= 1) return nf(0, 4).format(n);
+  if (a >= 0.0001) return nf(0, 6).format(n);
+  return n.toExponential(2);
+}
+
+/** Exact BigInt raw units -> cleanly formatted display amount (never prints 0 for tiny non-zero). */
+export function fmtRaw(raw, decimals = 9, maxDp) {
+  const v = big(raw);
+  if (v === 0n) return '0';
+  const neg = v < 0n;
+  const abs = neg ? -v : v;
+  const num = Number(abs) / 10 ** Math.max(0, decimals);
+  if (maxDp === undefined) {
+    if (num > 0 && num < 0.0001) return `${neg ? '> -' : '< '}0.0001`;
+    return `${neg ? '-' : ''}${fmtAmt(num)}`;
+  }
+  const base = 10n ** BigInt(Math.max(0, decimals));
+  const whole = abs / base;
+  const frac = abs % base;
+  let fracStr = '';
+  if (maxDp > 0 && decimals > 0) {
+    fracStr = frac.toString().padStart(decimals, '0').slice(0, maxDp).replace(/0+$/, '');
+  }
+  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  if (whole === 0n && !fracStr) {
+    const threshold = 10 ** -Math.min(maxDp, decimals);
+    return `${neg ? '> -' : '< '}${threshold}`;
+  }
+  return `${neg ? '-' : ''}${wholeStr}${fracStr ? `.${fracStr}` : ''}`;
+}
+
+/** Exact truncated decimal string suitable for numeric input fields (never rounds up, no commas). */
+export function rawToInputStr(raw, decimals = 9, maxDp = 6) {
+  const v = big(raw);
+  if (v <= 0n) return '';
+  const dec = Math.max(0, decimals);
+  const dp = Math.min(dec, maxDp);
+  const base = 10n ** BigInt(dec);
+  const whole = v / base;
+  const frac = v % base;
+  const fracStr = dp > 0 ? frac.toString().padStart(dec, '0').slice(0, dp).replace(/0+$/, '') : '';
+  if (whole === 0n && !fracStr) return '';
+  return `${whole.toString()}${fracStr ? `.${fracStr}` : ''}`;
+}
+
+export function fmtErg(ergNum) {
+  if (ergNum == null || !Number.isFinite(ergNum)) return '—';
+  return nf(0, Math.abs(ergNum) < 0.01 ? 4 : 3).format(ergNum);
+}
+
+export function fmtNanoErg(raw, dp) {
+  const n = toNum(raw, 9);
+  if (dp != null) return nf(0, dp).format(n);
+  return fmtErg(n);
+}
+
+export function fmtPrice(n) {
+  if (n == null || !Number.isFinite(n) || n <= 0) return '—';
+  const a = Math.abs(n);
+  if (a >= 1000) return nf(2, 2).format(n);
+  if (a >= 1) return nf(2, 4).format(n);
+  if (a >= 0.001) return nf(4, 6).format(n);
+  return n.toPrecision(4);
+}
+
+/** An amount's worth in ERG at the pools' midpoints, for a hint beside it; empty when unknown. */
+export function fmtErgValue(n) {
+  if (n == null || !Number.isFinite(n) || n <= 0) return '';
+  if (n < 0.0001) return '≈ <0.0001 ERG';
+  return `≈ ${fmtAmt(n)} ERG`;
+}
+
+/** A display amount of `tokenId` in ERG, or 0 when no pool prices it. */
+export function ergValueOf(tokensMap, tokenId, displayAmount) {
+  const v = tokensMap?.[tokenId]?.erg || 0;
+  return v > 0 && Number.isFinite(displayAmount) ? displayAmount * v : 0;
+}
+
+export function fmtCompact(n) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}
+
+export function fmtPct(frac, dp = 2) {
+  if (frac == null || !Number.isFinite(frac)) return '—';
+  return `${nf(0, dp).format(frac * 100)}%`;
+}
+
+export function fmtBps(bps, dp = 2) {
+  if (bps == null || !Number.isFinite(Number(bps))) return '—';
+  return fmtPct(Number(bps) / 10000, dp);
+}
+
+export function fmtApr(frac) {
+  if (frac == null || !Number.isFinite(frac) || frac < 0) return '—';
+  if (frac === 0) return '0%';
+  const pct = frac * 100;
+  if (pct < 0.01) return '<0.01%';
+  if (pct >= 1000) return `${nf(0, 0).format(pct)}%`;
+  if (pct >= 100) return `${nf(0, 1).format(pct)}%`;
+  return `${nf(0, 2).format(pct)}%`;
+}
+
+export function shortId(id, head = 6, tail = 4) {
+  if (!id || typeof id !== 'string') return '—';
+  if (id.length <= head + tail + 2) return id;
+  return `${id.slice(0, head)}…${id.slice(-tail)}`;
+}
+
+/** Canonical LD2 pair ordering: ERG is always X; token/token pairs use signed byte-0 lexicographic order. */
+export function canonicalPair(a, b) {
+  if (a === 'ERG') return [a, b, false];
+  if (b === 'ERG') return [b, a, true];
+  const sa = (parseInt(String(a).slice(0, 2), 16) << 24) >> 24;
+  const sb = (parseInt(String(b).slice(0, 2), 16) << 24) >> 24;
+  const cmp = sa !== sb ? sa - sb : String(a).localeCompare(String(b));
+  return cmp <= 0 ? [a, b, false] : [b, a, true];
+}
+
+/** Ergo targets two-minute blocks. */
+export function blocksToTime(b) {
+  const n = Math.max(0, Math.round(Number(b) || 0));
+  if (n === 0) return 'now';
+  const mins = n * 2;
+  if (mins < 90) return `~${mins} min`;
+  if (mins < 60 * 24) return `~${Math.round(mins / 60)} h`;
+  const d = Math.round(mins / 1440);
+  return `~${d} ${d === 1 ? 'day' : 'days'}`;
+}
+
+export function fmtAge(ts, now = Date.now()) {
+  const t = Number(ts);
+  if (!Number.isFinite(t) || t <= 0) return '—';
+  const secs = Math.max(0, Math.floor((now - t) / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+/* ---------- Pool pricing & routing graph helpers ---------- */
+
+export function poolSpotPrice(pool, tokensMap) {
+  if (!pool) return 0;
+  const sx = Number(big(pool.realX) + big(pool.virtualX));
+  const sy = Number(big(pool.realY) + big(pool.virtualY));
+  if (sx <= 0 || sy <= 0) return 0;
+  const decX = decimalsOf(tokensMap?.[pool.tokenX]);
+  const decY = decimalsOf(tokensMap?.[pool.tokenY]);
+  return (sy / 10 ** decY) / (sx / 10 ** decX);
+}
+
+export function poolFees(pool) {
+  const pol = (pool?.policy || []).map((x) => Number(x));
+  if (pol.length < 2) return { publicBps: 100, protectedBps: 45, publicPaidBps: 20, protectedPaidBps: 15, compoundBps: 0 };
+  const publicBps = Math.max(0, 10000 - pol[0]);
+  const protectedBps = Math.max(0, 10000 - pol[1]);
+  if (pool?.kind === 'CL') {
+    return { publicBps, protectedBps, publicPaidBps: pol[2] ?? 15, protectedPaidBps: pol[2] ?? 15, compoundBps: pol[4] ?? 0 };
+  }
+  return { publicBps, protectedBps, publicPaidBps: pol[2] ?? 20, protectedPaidBps: pol[3] ?? 15, compoundBps: 0 };
+}
+
+/**
+ * The real reserves' worth in ERG at the pools' midpoints. With one side unpriced, the pool's own
+ * spot prices it: twice the priced side. 0 when neither side is priced.
+ */
+export function poolLiquidityErg(pool, tokensMap) {
+  if (!pool) return 0;
+  const xTok = tokensMap?.[pool.tokenX];
+  const yTok = tokensMap?.[pool.tokenY];
+  const xErg = (xTok?.erg || 0) * toNum(pool.realX, decimalsOf(xTok));
+  const yErg = (yTok?.erg || 0) * toNum(pool.realY, decimalsOf(yTok));
+  if (xErg > 0 && yErg > 0) return xErg + yErg;
+  return 2 * (xErg || yErg);
+}
+
+/**
+ * Annualized fee APR as a decimal fraction (0.142 = 14.2%): the last 24 hours' fees the pool kept,
+ * paid out and compounded, over its liquidity. Null until the stats collector has read the pool.
+ */
+export function poolApr(pool, tokensMap) {
+  if (!pool || pool.fees24hErg == null) return null;
+  const liq = poolLiquidityErg(pool, tokensMap);
+  if (!(liq > 0)) return null;
+  return (toNum(pool.fees24hErg, 9) * 365) / liq;
+}
+
+/**
+ * BFS across live V2 pools to test whether any 1..maxHops route connects tokenA -> tokenB.
+ * Returns the shortest array of pools or null.
+ */
+export function findShortestPoolPath(pools, tokenA, tokenB, maxHops = 4) {
+  if (!tokenA || !tokenB || tokenA === tokenB || !pools?.length) return null;
+  // Direct pool check first
+  const direct = pools.filter(
+    (p) =>
+      ((p.tokenX === tokenA && p.tokenY === tokenB && big(p.realY) > 0n) ||
+        (p.tokenY === tokenA && p.tokenX === tokenB && big(p.realX) > 0n)),
+  );
+  if (direct.length) {
+    // Pick deepest full-range/hub pool first
+    direct.sort((a, b) => (b.isHub ? 1 : 0) - (a.isHub ? 1 : 0) || Number(big(b.realX) - big(a.realX)));
+    return [direct[0]];
+  }
+
+  const adj = new Map();
+  for (const p of pools) {
+    if (big(p.realY) > 0n) {
+      if (!adj.has(p.tokenX)) adj.set(p.tokenX, []);
+      adj.get(p.tokenX).push({ next: p.tokenY, pool: p });
+    }
+    if (big(p.realX) > 0n) {
+      if (!adj.has(p.tokenY)) adj.set(p.tokenY, []);
+      adj.get(p.tokenY).push({ next: p.tokenX, pool: p });
+    }
+  }
+
+  const queue = [{ asset: tokenA, path: [] }];
+  const visited = new Set([tokenA]);
+  while (queue.length) {
+    const { asset, path } = queue.shift();
+    if (path.length >= maxHops) continue;
+    for (const edge of adj.get(asset) || []) {
+      if (visited.has(edge.next)) continue;
+      const nextPath = [...path, edge.pool];
+      if (edge.next === tokenB) return nextPath;
+      visited.add(edge.next);
+      queue.push({ asset: edge.next, path: nextPath });
+    }
+  }
+  return null;
+}
+
+/**
+ * Given a desired CL range `[pMin, pMax]` (in Y per X display units) around current spot price `pSpot`,
+ * plus a deposit amount of X (display) or Y (display), compute exact shifted reserves `(realX, realY, virtualX, virtualY)`
+ * in raw units matching LD2SwapMath's shifted constant-product curve.
+ */
+export function computeCLReserves({ pSpot, pMin, pMax, amountX, amountY, decX, decY }) {
+  if (!(pSpot > 0) || !(pMin > 0) || !(pMax > pMin)) return null;
+  const sCur = Math.sqrt(Math.max(pMin, Math.min(pMax, pSpot)));
+  const sLo = Math.sqrt(pMin);
+  const sHi = Math.sqrt(pMax);
+  // Standard Uniswap V3 / shifted-curve liquidity L in display units:
+  // dx = L * (1/sCur - 1/sHi), dy = L * (sCur - sLo)
+  // virtualX = L / sHi, virtualY = L * sLo
+  const invSpan = 1 / sCur - 1 / sHi;
+  const linSpan = sCur - sLo;
+
+  let L = 0;
+  if (amountX > 0 && invSpan > 1e-12) {
+    L = amountX / invSpan;
+  } else if (amountY > 0 && linSpan > 1e-12) {
+    L = amountY / linSpan;
+  } else {
+    return null;
+  }
+
+  const realXDisp = invSpan > 1e-12 ? L * invSpan : 0;
+  const realYDisp = linSpan > 1e-12 ? L * linSpan : 0;
+  const virtXDisp = L / sHi;
+  const virtYDisp = L * sLo;
+
+  const toRawSafe = (v, d) => {
+    const raw = BigInt(Math.max(0, Math.round(v * 10 ** d)));
+    return raw;
+  };
+
+  return {
+    realXDisp,
+    realYDisp,
+    realX: toRawSafe(realXDisp, decX),
+    realY: toRawSafe(realYDisp, decY),
+    virtualX: toRawSafe(virtXDisp, decX) || 1n,
+    virtualY: toRawSafe(virtYDisp, decY) || 1n,
+    inRange: pSpot >= pMin && pSpot <= pMax,
+  };
+}
+
+/** Exact LD2Settlement.auctionPrice curve points for SVG plotting. */
+export function auctionCurvePoints(a) {
+  const start = Number(a.startHeight);
+  const half = Math.max(1, Number(a.halvingBlocks));
+  const maxH = Math.max(1, Number(a.maxHalvings));
+  const openErg = toNum(a.openingNanoErg, 9);
+  const pts = [];
+  for (let i = 0; i <= maxH; i++) {
+    const h = start + i * half;
+    const price = i >= maxH ? 0 : openErg / 2 ** i;
+    pts.push({ x: h, y: price });
+  }
+  return pts;
+}
+
+export function auctionPriceAt(a, height) {
+  const start = Number(a.startHeight);
+  if (height <= start) return null;
+  const elapsed = height - start;
+  const half = Math.max(1, Number(a.halvingBlocks));
+  const maxH = Math.max(0, Number(a.maxHalvings));
+  const halvings = Math.floor(elapsed / half);
+  if (halvings >= maxH) return 0;
+  const openErg = toNum(a.openingNanoErg, 9);
+  const top = openErg / 2 ** halvings;
+  const twoHalf = half * 2;
+  return (top * (twoHalf - (elapsed % half))) / twoHalf;
+}

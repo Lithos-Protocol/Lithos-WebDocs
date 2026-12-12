@@ -48,6 +48,7 @@ export default function CLMintCard({
   const [amtYStr, setAmtYStr] = useState('');
   const [clProtPct, setClProtPct] = useState('0.45');
   const [clPubPct, setClPubPct] = useState('1.00');
+  const [clPaidPct, setClPaidPct] = useState('0.15');
   const [clCompoundPct, setClCompoundPct] = useState('0');
   const [clName, setClName] = useState('');
   const [mintReqId, setMintReqId] = useState(null);
@@ -154,7 +155,8 @@ export default function CLMintCard({
     try {
       const pubBps = Math.max(10, Math.min(500, Math.round((parseFloat(clPubPct) || 1) * 100)));
       const protBps = Math.max(0, Math.min(pubBps, Math.round((parseFloat(clProtPct) || 0.45) * 100)));
-      const paidBps = Math.min(protBps, 15);
+      const paidRaw = parseFloat(clPaidPct);
+      const paidBps = Math.max(0, Math.min(protBps, Math.round((Number.isFinite(paidRaw) ? paidRaw : 0.15) * 100)));
       const compBps = Math.max(0, Math.min(10000, Math.round((parseFloat(clCompoundPct) || 0) * 100)));
       const policy = [
         String(10000 - pubBps),
@@ -172,8 +174,8 @@ export default function CLMintCard({
         virtualY: String(clCalc.virtualY),
         rentBuffer: String(MIN_RENT_NANO),
         policy,
-        name: clName.trim() || `${tokX.ticker}/${tokY.ticker} CL`,
-        description: `Range ${fmtPrice(clMin)}–${fmtPrice(clMax)} ${tokY.ticker}/${tokX.ticker}`,
+        name: (clName.trim() || `${tokX.ticker}/${tokY.ticker} CL`).slice(0, 64),
+        description: `Range ${fmtPrice(clMin)}–${fmtPrice(clMax)} ${tokY.ticker}/${tokX.ticker}`.slice(0, 256),
       });
       setMintReqId(res.requestBoxId);
       setMintedPosId(null);
@@ -323,7 +325,7 @@ export default function CLMintCard({
         <span className={s.popLabel}>Price range ({tokY.ticker} per {tokX.ticker})</span>
         <Seg
           label="CL range preset"
-          className={s.segFull}
+          className={`${s.segFull} ${s.rangePresets}`}
           options={CL_PRESETS.map(([id, label]) => [id, label])}
           value={clPreset}
           onChange={setClPreset}
@@ -419,26 +421,31 @@ export default function CLMintCard({
         </div>
       )}
 
-      <div className={s.threeCols}>
+      <div className={s.twoCols}>
         <div className={s.formField}>
-          <label htmlFor="cl-prot" className={s.popLabel}>Prot fee %</label>
+          <label htmlFor="cl-prot" className={s.popLabel}>Protected fee %</label>
           <input id="cl-prot" className={s.textIn} value={clProtPct} onChange={(e) => setClProtPct(e.target.value)} />
         </div>
         <div className={s.formField}>
-          <label htmlFor="cl-pub" className={s.popLabel}>Pub fee %</label>
+          <label htmlFor="cl-pub" className={s.popLabel}>Public fee % (0.10–5.00)</label>
           <input id="cl-pub" className={s.textIn} value={clPubPct} onChange={(e) => setClPubPct(e.target.value)} />
         </div>
         <div className={s.formField}>
-          <label htmlFor="cl-comp" className={s.popLabel}>Compound %</label>
+          <label htmlFor="cl-paid" className={s.popLabel}>Paid-out % (≤ prot)</label>
+          <input id="cl-paid" className={s.textIn} value={clPaidPct} onChange={(e) => setClPaidPct(e.target.value)} />
+        </div>
+        <div className={s.formField}>
+          <label htmlFor="cl-comp" className={s.popLabel}>Compound share %</label>
           <input id="cl-comp" className={s.textIn} value={clCompoundPct} onChange={(e) => setClCompoundPct(e.target.value)} />
         </div>
       </div>
 
       <div className={s.formField}>
-        <label htmlFor="cl-name" className={s.popLabel}>Position label (optional)</label>
+        <label htmlFor="cl-name" className={s.popLabel}>Position label (optional, ≤ 64 chars)</label>
         <input
           id="cl-name"
           className={s.textIn}
+          maxLength={64}
           placeholder={`${tokX.ticker}/${tokY.ticker} CL`}
           value={clName}
           onChange={(e) => setClName(e.target.value)}

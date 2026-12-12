@@ -7,18 +7,29 @@ export const NANO_PER_ERG = 1_000_000_000n;
 export const MIN_FEE_NANO = 1_000_000n;
 export const MIN_RENT_NANO = 10_000_000n;
 export const FEE_DENOM = 10_000n;
+export const DEFAULT_LIMIT_EXPIRY_BLOCKS = 21600;
+export const DEFAULT_LIMIT_FILLS = 10;
+export const REFRESH_AGE_BLOCKS = 525600;
+export const PROVISION_REFRESH_AGE_BLOCKS = 788400;
+export const MAX_AUCTION_BATCH = 16;
 
 export const DEFAULT_PARAMS = {
   minLithosFeeErg: 22_000_000n,
   minLitTierErg: 10_000_000n,
   minLitFeeValueErg: 10_000_000n,
   buyLitUnitErg: 10_000_000n,
+  minLitDepthErg: 100_000_000_000n,
   litFeeCushionBps: 400,
   publicExecFeeErg: 3_000_000n,
   defaultExpiryBlocks: 720,
   defaultMaxDropBps: 200,
   cowFeeBps: 30,
+  cowLpFeeBps: 15,
+  cowRollupFeeBps: 15,
   routedTraderBps: 6500,
+  routedRollupBps: 2000,
+  routedLpBps: 1500,
+  arbRebateBps: 5000,
   chainExitFeeErg: 22_000_000n,
   minRentNanoErg: MIN_RENT_NANO,
   maxStreamChunks: 720,
@@ -361,6 +372,80 @@ export function computeCLReserves({ pSpot, pMin, pMax, amountX, amountY, decX, d
     virtualY: toRawSafe(virtYDisp, decY) || 1n,
     inRange: pSpot >= pMin && pSpot <= pMax,
   };
+}
+
+/**
+ * Given fixed real reserves `(realX, realY)` on an existing CL position and a desired new price band
+ * `[pMin, pMax]` (in display Y per X), solve the shifted-curve quadratic for the exact `(virtualX, virtualY)`
+ * offsets in raw units, plus the resulting implied spot price.
+ */
+export function computeCLOffsetsForRange({ realX, realY, pMin, pMax, decX, decY }) {
+  const rx = Number(big(realX));
+  const ry = Number(big(realY));
+  if ((rx <= 0 && ry <= 0) || !(pMin > 0) || !(pMax > pMin)) return null;
+  const scale = 10 ** (decY - decX); // display Y/X -> raw Y/X
+  const rawMin = pMin * scale;
+  const rawMax = pMax * scale;
+  if (!(rawMin > 0) || !(rawMax > rawMin)) return null;
+
+  const g = Math.sqrt(rawMin * rawMax); // virtualY / virtualX
+  const R = Math.sqrt(rawMax / rawMin); // (realX/vx + 1) * (realY/vy + 1) > 1
+  if (!(g > 0) || !(R > 1)) return null;
+
+  const a = (rx * ry) / g;
+  const b = rx + ry / g;
+  let t = 0;
+  if (a > 0) {
+    const disc = b * b + 4 * a * (R - 1);
+    t = (-b + Math.sqrt(disc)) / (2 * a);
+  } else if (b > 0) {
+    t = (R - 1) / b;
+  }
+  if (!(t > 0) || !Number.isFinite(t)) return null;
+
+  const vxNum = 1 / t;
+  const vyNum = g * vxNum;
+  const MAX_LONG = 9_223_372_036_854_775_807n;
+  if (!Number.isFinite(vxNum) || !Number.isFinite(vyNum) || vxNum < 1 || vyNum < 1) return null;
+  if (vxNum > 9e18 || vyNum > 9e18) return null;
+
+  const virtualX = BigInt(Math.max(1, Math.round(vxNum)));
+  const virtualY = BigInt(Math.max(1, Math.round(vyNum)));
+  if (virtualX > MAX_LONG || virtualY > MAX_LONG) return null;
+
+  const sx = rx + Number(virtualX);
+  const sy = ry + Number(virtualY);
+  const k = sx * sy;
+  const invScale = 10 ** (decX - decY);
+  return {
+    virtualX,
+    virtualY,
+    actualMin: ((Number(virtualY) * Number(virtualY)) / k) * invScale,
+    actualMax: (k / (Number(virtualX) * Number(virtualX))) * invScale,
+    impliedSpot: (sy / sx) * invScale,
+  };
+}
+
+/**
+ * Compute raw `minOutput` for a limit order given raw `amountIn` and a display price `priceOutPerIn`
+ * (`tokenOut` display units per 1 `tokenIn` display unit). Rounds up so the limit rate is at least the target.
+ */
+export function limitMinOutFromPrice(amountInRaw, priceOutPerIn, decIn, decOut) {
+  const amt = big(amountInRaw);
+  if (amt <= 0n || !(priceOutPerIn > 0) || !Number.isFinite(priceOutPerIn)) return 0n;
+  const dispIn = Number(amt) / 10 ** Math.max(0, decIn);
+  const dispOut = dispIn * priceOutPerIn;
+  const rawOut = Math.ceil(dispOut * 10 ** Math.max(0, decOut));
+  if (!Number.isFinite(rawOut) || rawOut <= 0) return 0n;
+  return BigInt(rawOut);
+}
+
+/** Ceil(a / b) for positive BigInts. */
+export function ceilDiv(a, b) {
+  const x = big(a);
+  const y = big(b);
+  if (x <= 0n || y <= 0n) return 0n;
+  return (x + y - 1n) / y;
 }
 
 /** Exact LD2Settlement.auctionPrice curve points for SVG plotting. */

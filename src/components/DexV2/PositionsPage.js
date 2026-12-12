@@ -3,11 +3,30 @@ import Link from '@docusaurus/Link';
 import { useHistory } from '@docusaurus/router';
 import { useBaseUrlUtils } from '@docusaurus/useBaseUrl';
 import Shell, { V2_ROOT } from './Shell';
-import { ConfigureCLModal, ResizeCLModal, ResizeProvisionModal } from './PositionModals';
+import {
+  ConfigureCLModal,
+  ExitCLModal,
+  RedeemProvisionModal,
+  ResizeCLModal,
+  ResizeProvisionModal,
+} from './PositionModals';
 import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, PairIcons, Pager, Tag, useDismiss, usePaged } from './ui';
-import { big, decimalsOf, fmtApr, fmtBps, fmtPct, fmtPrice, fmtRaw, poolApr, shortId } from './math';
+import {
+  PROVISION_REFRESH_AGE_BLOCKS,
+  REFRESH_AGE_BLOCKS,
+  big,
+  decimalsOf,
+  fmtApr,
+  fmtBps,
+  fmtNanoErg,
+  fmtPct,
+  fmtPrice,
+  fmtRaw,
+  poolApr,
+  shortId,
+} from './math';
 import s from './dexv2.module.css';
 
 function RangeBar({ min, max, current, inRange }) {
@@ -83,7 +102,9 @@ function PositionsView({ st }) {
   const posPaged = usePaged(st.positions || [], 10);
   const [cfgPos, setCfgPos] = useState(null);
   const [resizePos, setResizePos] = useState(null);
+  const [exitPos, setExitPos] = useState(null);
   const [resizeProv, setResizeProv] = useState(null);
+  const [redeemProv, setRedeemProv] = useState(null);
 
   const runLookup = async (e) => {
     e.preventDefault();
@@ -163,8 +184,8 @@ function PositionsView({ st }) {
     <div className={s.pageStack}>
       <div className={s.pageHead}>
         <div>
-          <h1>Positions</h1>
-          <p>Your full-range provisions, concentrated-liquidity positions and accrued fees.</p>
+          <h1>Your positions</h1>
+          <p>Manage liquidity, adjust price ranges and claim fees.</p>
         </div>
         <div className={s.pageActions}>
           <Link to={`${V2_ROOT}/pools`} className={s.ghostBtn}>
@@ -182,7 +203,8 @@ function PositionsView({ st }) {
         <label className={`${s.search} ${s.lookupInput}`}>
           <Icon name="search" size={15} />
           <input
-            placeholder="Look up any provision box ID, owner NFT or CL position ID…"
+            placeholder="Box ID, owner NFT or position ID"
+            aria-label="Provision box ID, owner NFT or CL position ID"
             value={lookupId}
             onChange={(e) => setLookupId(e.target.value)}
             spellCheck={false}
@@ -210,54 +232,129 @@ function PositionsView({ st }) {
               Dismiss
             </button>
           </div>
-          {lookupResult.provision && (
-            <dl className={s.rows} style={{ padding: '8px 16px' }}>
-              <div>
-                <dt>Provision box</dt>
-                <dd>{shortId(lookupResult.provision.provisionBoxId, 10, 8)}</dd>
-              </div>
-              <div>
-                <dt>Owner NFT</dt>
-                <dd>{shortId(lookupResult.provision.ownerId, 10, 8)}</dd>
-              </div>
-              <div>
-                <dt>Shares</dt>
-                <dd>{Number(lookupResult.provision.shares).toLocaleString('en-US')}</dd>
-              </div>
-              <div>
-                <dt>Principal (raw)</dt>
-                <dd>
-                  {lookupResult.provision.amountX} / {lookupResult.provision.amountY}
-                </dd>
-              </div>
-              <div>
-                <dt>Accrued fees (raw)</dt>
-                <dd className={s.good}>
-                  {lookupResult.provision.accruedX} / {lookupResult.provision.accruedY}
-                </dd>
-              </div>
-            </dl>
-          )}
-          {lookupResult.position && (
-            <dl className={s.rows} style={{ padding: '8px 16px' }}>
-              <div>
-                <dt>Position ID</dt>
-                <dd>{shortId(lookupResult.position.positionId, 10, 8)}</dd>
-              </div>
-              <div>
-                <dt>Status</dt>
-                <dd className={lookupResult.position.inRange ? s.good : s.warn}>
-                  {lookupResult.position.inRange ? 'In range' : 'Out of range'}
-                </dd>
-              </div>
-              <div>
-                <dt>Price band</dt>
-                <dd>
-                  {fmtPrice(lookupResult.position.minPrice)} – {fmtPrice(lookupResult.position.maxPrice)}
-                </dd>
-              </div>
-            </dl>
-          )}
+          {lookupResult.provision && (() => {
+            const pr = lookupResult.provision;
+            const lx = st.tokens[pr.tokenX] ?? { tokenId: pr.tokenX, ticker: shortId(pr.tokenX, 4, 2), decimals: 0 };
+            const ly = st.tokens[pr.tokenY] ?? { tokenId: pr.tokenY, ticker: shortId(pr.tokenY, 4, 2), decimals: 0 };
+            return (
+              <dl className={s.rows} style={{ padding: '8px 16px' }}>
+                <div>
+                  <dt>Pool</dt>
+                  <dd>
+                    <Link to={`${V2_ROOT}/pool?id=${encodeURIComponent(pr.poolId)}`} className={s.inlineLink}>
+                      {lx.ticker} / {ly.ticker} ({shortId(pr.poolId, 6, 4)})
+                    </Link>
+                    {pr.closesPool && <> · <Tag tone="warn">Last provision</Tag></>}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Provision box</dt>
+                  <dd>{shortId(pr.provisionBoxId, 10, 8)}</dd>
+                </div>
+                <div>
+                  <dt>Owner NFT</dt>
+                  <dd>{shortId(pr.ownerId, 10, 8)}</dd>
+                </div>
+                <div>
+                  <dt>Shares</dt>
+                  <dd>
+                    {Number(pr.shares).toLocaleString('en-US')}{' '}
+                    {pr.shareBps != null && <small>({fmtPct(pr.shareBps / 10000)})</small>}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Principal</dt>
+                  <dd>
+                    {fmtRaw(pr.amountX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(pr.amountY, decimalsOf(ly))} {ly.ticker}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Accrued vault fees</dt>
+                  <dd className={big(pr.accruedX) > 0n || big(pr.accruedY) > 0n ? s.good : ''}>
+                    {fmtRaw(pr.accruedX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(pr.accruedY, decimalsOf(ly))} {ly.ticker}
+                  </dd>
+                </div>
+                {(big(pr.pendingX) > 0n || big(pr.pendingY) > 0n) && (
+                  <div>
+                    <dt>Unflushed pool share</dt>
+                    <dd>
+                      {fmtRaw(pr.pendingX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(pr.pendingY, decimalsOf(ly))} {ly.ticker}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            );
+          })()}
+          {lookupResult.position && (() => {
+            const lp = lookupResult.position;
+            const lx = st.tokens[lp.tokenX] ?? { tokenId: lp.tokenX, ticker: shortId(lp.tokenX, 4, 2), decimals: 0 };
+            const ly = st.tokens[lp.tokenY] ?? { tokenId: lp.tokenY, ticker: shortId(lp.tokenY, 4, 2), decimals: 0 };
+            return (
+              <dl className={s.rows} style={{ padding: '8px 16px' }}>
+                <div>
+                  <dt>Position ID</dt>
+                  <dd>
+                    <Link to={`${V2_ROOT}/pool?id=${encodeURIComponent(lp.positionId)}`} className={s.inlineLink}>
+                      {lx.ticker} / {ly.ticker} ({shortId(lp.positionId, 8, 6)})
+                    </Link>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd className={lp.inRange ? s.good : s.warn}>
+                    {lp.inRange ? 'In range' : 'Out of range'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Price band</dt>
+                  <dd>
+                    {fmtPrice(lp.minPrice)} – {fmtPrice(lp.maxPrice)} {ly.ticker}/{lx.ticker}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Reserves</dt>
+                  <dd>
+                    {fmtRaw(lp.realX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(lp.realY, decimalsOf(ly))} {ly.ticker}
+                  </dd>
+                </div>
+                {(big(lp.pendingX) > 0n || big(lp.pendingY) > 0n) && (
+                  <div>
+                    <dt>Pending fees</dt>
+                    <dd className={s.good}>
+                      {fmtRaw(lp.pendingX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(lp.pendingY, decimalsOf(ly))} {ly.ticker}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            );
+          })()}
+          {lookupResult.pendingMint && (() => {
+            const pm = lookupResult.pendingMint;
+            const lx = st.tokens[pm.tokenX] ?? { tokenId: pm.tokenX, ticker: shortId(pm.tokenX, 4, 2), decimals: 0 };
+            const ly = st.tokens[pm.tokenY] ?? { tokenId: pm.tokenY, ticker: shortId(pm.tokenY, 4, 2), decimals: 0 };
+            return (
+              <dl className={s.rows} style={{ padding: '8px 16px' }}>
+                <div>
+                  <dt>Request box</dt>
+                  <dd>{shortId(pm.requestBoxId, 10, 8)}</dd>
+                </div>
+                <div>
+                  <dt>Position label</dt>
+                  <dd>{pm.name || `${lx.ticker} / ${ly.ticker} CL`}</dd>
+                </div>
+                <div>
+                  <dt>Funded reserves</dt>
+                  <dd>
+                    {fmtRaw(pm.realX, decimalsOf(lx))} {lx.ticker} · {fmtRaw(pm.realY, decimalsOf(ly))} {ly.ticker}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Rent buffer</dt>
+                  <dd>{fmtNanoErg(pm.rentBuffer, 4)} ERG</dd>
+                </div>
+              </dl>
+            );
+          })()}
         </section>
       )}
 
@@ -339,6 +436,9 @@ function PositionsView({ st }) {
               const pool = (st.pools || []).find((p) => p.poolId === pr.poolId);
               const aprVal = pool ? poolApr(pool, st.tokens) : null;
               const hasFees = big(pr.accruedX) > 0n || big(pr.accruedY) > 0n;
+              const hasPending = big(pr.pendingX) > 0n || big(pr.pendingY) > 0n;
+              const canRefresh = !!pr.refreshEligible;
+              const refreshAt = pr.creationHeight ? pr.creationHeight + PROVISION_REFRESH_AGE_BLOCKS : null;
               return (
                 <article key={pr.provisionBoxId} className={s.posCard} style={{ '--i': i }}>
                   <div className={s.posHead}>
@@ -351,7 +451,7 @@ function PositionsView({ st }) {
                       </h3>
                       <small>Share {fmtPct((pr.shareBps || 0) / 10000)} · {shortId(pr.provisionBoxId, 6, 4)}</small>
                     </div>
-                    <Tag tone="prot">Full range</Tag>
+                    {pr.closesPool ? <Tag tone="warn" title="Last provision on this pool: redeeming closes the pool">Sole LP</Tag> : <Tag tone="prot">Full range</Tag>}
                     <CardMenu
                       items={[
                         {
@@ -369,16 +469,23 @@ function PositionsView({ st }) {
                         {
                           icon: 'refresh',
                           label: 'Refresh provision',
-                          sub: 'Storage rent renewal · currently disabled',
-                          disabled: true,
-                          onClick: () => {},
+                          sub: canRefresh
+                            ? 'Eligible now · renew storage rent'
+                            : refreshAt
+                              ? `Eligible at block #${refreshAt.toLocaleString('en-US')}`
+                              : 'Eligible after ~3 years',
+                          disabled: !canRefresh,
+                          onClick: () => runHub(pr, 'refresh-provision', 'Provision refreshed'),
                         },
                         {
                           icon: 'close',
-                          label: 'Redeem full position',
-                          sub: hasFees ? 'Claim fees first to keep them' : 'Withdraw all liquidity',
-                          disabled: hasFees,
-                          onClick: () => runHub(pr, 'redeem', 'Provision redeemed'),
+                          label: pr.closesPool ? 'Redeem & close pool' : 'Redeem full position',
+                          sub: pr.closesPool
+                            ? 'Deletes pool & vault, returns all assets'
+                            : hasFees || pr.checkpointCurrent === false
+                              ? 'Requires current fee checkpoint'
+                              : 'Withdraw all liquidity',
+                          onClick: () => setRedeemProv({ prov: pr, pool }),
                         },
                       ]}
                     />
@@ -403,6 +510,14 @@ function PositionsView({ st }) {
                         {fmtRaw(pr.accruedX, decimalsOf(tx))} {tx.ticker} · {fmtRaw(pr.accruedY, decimalsOf(ty))} {ty.ticker}
                       </dd>
                     </div>
+                    {hasPending && (
+                      <div>
+                        <dt>Unflushed pool share</dt>
+                        <dd>
+                          {fmtRaw(pr.pendingX, decimalsOf(tx))} {tx.ticker} · {fmtRaw(pr.pendingY, decimalsOf(ty))} {ty.ticker}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
 
                   <div className={s.posFoot}>
@@ -483,15 +598,19 @@ function PositionsView({ st }) {
                         {
                           icon: 'refresh',
                           label: 'Refresh position',
-                          sub: 'Storage rent renewal · currently disabled',
-                          disabled: true,
-                          onClick: () => {},
+                          sub: pos.refreshEligible
+                            ? 'Eligible now · renew storage rent'
+                            : pos.creationHeight
+                              ? `Eligible at block #${(pos.creationHeight + REFRESH_AGE_BLOCKS).toLocaleString('en-US')}`
+                              : 'Eligible after ~2 years',
+                          disabled: !pos.refreshEligible,
+                          onClick: () => runPos(pos, 'refresh', 'CL position refreshed'),
                         },
                         {
                           icon: 'close',
                           label: 'Exit position',
                           sub: 'Burn NFT and return all reserves + fees',
-                          onClick: () => runPos(pos, 'exit', 'CL position exited'),
+                          onClick: () => setExitPos(pos),
                         },
                       ]}
                     />
@@ -563,14 +682,23 @@ function PositionsView({ st }) {
         </div>
       )}
 
-      {cfgPos && <ConfigureCLModal pos={cfgPos} onClose={() => setCfgPos(null)} />}
+      {cfgPos && <ConfigureCLModal pos={cfgPos} st={st} onClose={() => setCfgPos(null)} />}
       {resizePos && <ResizeCLModal pos={resizePos} st={st} onClose={() => setResizePos(null)} />}
+      {exitPos && <ExitCLModal pos={exitPos} st={st} onClose={() => setExitPos(null)} />}
       {resizeProv && (
         <ResizeProvisionModal
           prov={resizeProv.prov}
           pool={resizeProv.pool}
           st={st}
           onClose={() => setResizeProv(null)}
+        />
+      )}
+      {redeemProv && (
+        <RedeemProvisionModal
+          prov={redeemProv.prov}
+          pool={redeemProv.pool}
+          st={st}
+          onClose={() => setRedeemProv(null)}
         />
       )}
     </div>

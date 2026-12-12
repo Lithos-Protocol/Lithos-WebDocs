@@ -173,7 +173,7 @@ export const getPoolRecentActivity = (poolId, { limit = 25, signal } = {}) =>
   req(`/dex/v2/pools/${enc(poolId)}/activity/recent`, { query: { limit }, signal });
 
 /* ============================================================
-   Swaps, orders, TWAP streams & implicit chained routing
+   Swaps, orders, limit orders, TWAP streams & implicit chained routing
    ============================================================ */
 
 /** POST /dex/v2/swap/check — public swap quote */
@@ -192,13 +192,21 @@ export const checkOrder = (body, { signal } = {}) =>
 export const placeOrder = (body) =>
   submitted(req('/dex/v2/orders', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
-/** GET /dex/v2/orders — wallet's orders, TWAP streams and chained orders */
+/** GET /dex/v2/orders — wallet's orders, limit orders, TWAP streams and chained orders */
 export const listOrders = ({ status = 'all', limit = 50, signal } = {}) =>
   req('/dex/v2/orders', { query: { status, limit }, auth: true, signal });
 
 /** POST /dex/v2/orders/{orderId}/{cancel|expire|fallback} */
 export const finishOrder = (orderId, operation) =>
   submitted(req(`/dex/v2/orders/${enc(orderId)}/${enc(operation)}`, { method: 'POST', auth: true }));
+
+/** POST /dex/v2/limits/check — plan a protected limit order */
+export const checkLimit = (body, { signal } = {}) =>
+  req('/dex/v2/limits/check', { method: 'POST', body: omitEmpty(body), signal });
+
+/** POST /dex/v2/limits — place a protected limit order */
+export const placeLimit = (body) =>
+  submitted(req('/dex/v2/limits', { method: 'POST', auth: true, body: omitEmpty(body) }));
 
 /** POST /dex/v2/streams/check — TWAP stream quote */
 export const checkStream = (body, { signal } = {}) =>

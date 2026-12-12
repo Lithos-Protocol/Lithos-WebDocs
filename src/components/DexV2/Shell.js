@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
-import useBaseUrl from '@docusaurus/useBaseUrl';
 import { dx, useDexV2 } from './store';
 import { Icon, useDismiss } from './ui';
 import { ClientSettingsModal } from './Overlays';
@@ -11,11 +10,22 @@ import s from './dexv2.module.css';
 export const V2_ROOT = '/dex/v2';
 
 const NAV = [
-  ['swap', 'Swap', V2_ROOT],
-  ['pools', 'Pools', `${V2_ROOT}/pools`],
-  ['positions', 'Positions', `${V2_ROOT}/positions`],
-  ['auctions', 'Auctions', `${V2_ROOT}/auctions`],
+  ['swap', 'Swap', V2_ROOT, 'swapH'],
+  ['pools', 'Pools', `${V2_ROOT}/pools`, 'layers'],
+  ['positions', 'Positions', `${V2_ROOT}/positions`, 'positions'],
+  ['auctions', 'Auctions', `${V2_ROOT}/auctions`, 'gavel'],
 ];
+
+function DexMark() {
+  return (
+    <svg className={s.dexMark} width="32" height="34" viewBox="0 0 32 34" aria-hidden="true">
+      <path fill="#c3adff" d="M2 9 16 1l14 8-6 3.5-8-4.6-8 4.6V18l-6-3.5Z" />
+      <path fill="#8d79f3" d="M2 9l6 3.5V18l-6-3.5Zm14-1.1V15l8-2.5Z" />
+      <path fill="#79d8fb" d="M30 25 16 33 2 25l6-3.5 8 4.6 8-4.6V16l6 3.5Z" />
+      <path fill="#5791ea" d="m30 25-6-3.5V16l6 3.5Zm-14 1.1V19l-8 2.5Z" />
+    </svg>
+  );
+}
 
 /**
  * Shared LithosDex V2 shell: slim sticky frosted app bar matching SigmaFi's finish,
@@ -27,7 +37,6 @@ export default function Shell({ view = 'swap', title, description, children }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const root = useRef(null);
   const menuRef = useRef(null);
-  const mark = useBaseUrl('/img/lithos-mark.png');
   useDismiss(menuRef, menuOpen, () => setMenuOpen(false));
 
   // Measure the floating site navbar so the sticky app bar lands flush under it.
@@ -55,13 +64,13 @@ export default function Shell({ view = 'swap', title, description, children }) {
   return (
     <Layout
       title={title ? `${title} · LithosDex V2` : 'LithosDex V2'}
-      description={description || 'LithosDex V2: protected and public swaps, TWAP streams, pools, CL positions and rollup fee auctions.'}
+      description={description || 'LithosDex V2: protected and public swaps, limit orders, TWAP streams, pools, CL positions and rollup fee auctions.'}
     >
       <div className={s.app} ref={root}>
         <header className={s.bar}>
           <div className={`${s.wrap} ${s.barIn}`}>
             <Link to={V2_ROOT} className={s.brand}>
-              <img src={mark} alt="" width={26} height={26} />
+              <DexMark />
               <span className={s.brandText}>
                 Lithos<b>Dex</b>
               </span>
@@ -69,7 +78,7 @@ export default function Shell({ view = 'swap', title, description, children }) {
             </Link>
 
             <nav className={s.nav} aria-label="LithosDex V2">
-              {NAV.map(([id, label, to]) => {
+              {NAV.map(([id, label, to, icon]) => {
                 const active =
                   view === id ||
                   (id === 'pools' && (view === 'pool' || view === 'create')) ||
@@ -77,8 +86,9 @@ export default function Shell({ view = 'swap', title, description, children }) {
                 const badge = id === 'auctions' && auctionCount > 0 ? auctionCount : null;
                 return (
                   <Link key={id} to={to} aria-current={active ? 'page' : undefined}>
+                    <Icon name={icon} size={16} />
                     {label}
-                    {badge != null && <b>{badge}</b>}
+                    {badge != null && <b title="Rollup fee auctions" aria-label={`${badge} rollup fee auctions`}>{badge}</b>}
                   </Link>
                 );
               })}
@@ -108,12 +118,12 @@ export default function Shell({ view = 'swap', title, description, children }) {
 
               {st.hasKey && st.wallet ? (
                 <span className={`${s.chip} ${s.walletChip}`} title={`Wallet ${st.wallet.primaryAddress || ''}`}>
-                  <Icon name="wallet" size={13} />
+                  <Icon name="wallet" size={16} />
                   {fmtNanoErg(st.balances.ERG, 2)} ERG
                 </span>
               ) : (
                 <button type="button" className={`${s.chip} ${s.connectChip}`} onClick={dx.openSettings}>
-                  <Icon name="lock" size={12} />
+                  <Icon name="wallet" size={15} />
                   {st.hasKey ? 'Unlock' : 'Connect client'}
                 </button>
               )}
@@ -153,7 +163,7 @@ export default function Shell({ view = 'swap', title, description, children }) {
                       <Icon name="lock" size={15} />
                       <span>
                         <strong>Client settings</strong>
-                        <small>{st.hasKey ? 'API key configured · edit URL or poll' : 'Set client URL & API key to sign'}</small>
+                        <small>Connection, API key and refresh</small>
                       </span>
                     </button>
                     <div className={s.menuSep} />
@@ -161,7 +171,6 @@ export default function Shell({ view = 'swap', title, description, children }) {
                       <Icon name="external" size={15} />
                       <span>
                         <strong>Open LithosDex V1</strong>
-                        <small>Legacy single-pool UI during migration</small>
                       </span>
                     </Link>
                   </div>

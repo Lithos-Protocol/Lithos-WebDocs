@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from '@docusaurus/Link';
-import { useLocation } from '@docusaurus/router';
+import { useHistory, useLocation } from '@docusaurus/router';
+import { useBaseUrlUtils } from '@docusaurus/useBaseUrl';
 import Shell, { V2_ROOT } from './Shell';
 import PriceChart from './PriceChart';
 import ActivityDropdown from './ActivityDropdown';
 import CLMintCard from './CLMintCard';
-import { ConfigureCLModal } from './PositionModals';
+import { ConfigureCLModal, ExitCLModal, RedeemProvisionModal } from './PositionModals';
 import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, PairIcons, Seg, Tag, TokenIcon, useDismiss } from './ui';
 import {
+  REFRESH_AGE_BLOCKS,
   big,
   decimalsOf,
   fmtApr,
@@ -423,7 +425,7 @@ function FullRangeFlushPanel({ pool, provisions, fees, aprVal, fees24Erg, tokX, 
 }
 
 /** Inline CL position manage & resize panel on owned CL pool pages. */
-function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp, onConfigure }) {
+function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp, onConfigure, onExit }) {
   const [scalePct, setScalePct] = useState(125);
   const [resizing, setResizing] = useState(false);
   const [err, setErr] = useState(null);
@@ -569,8 +571,8 @@ function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp
         <button type="button" className={s.ghostBtn} onClick={onConfigure}>
           Configure range
         </button>
-        <button type="button" className={s.ghostBtn} disabled={busy === 'exit'} onClick={() => onOp('exit')}>
-          {busy === 'exit' ? 'Exiting…' : 'Exit position'}
+        <button type="button" className={s.ghostBtn} onClick={onExit}>
+          Exit position
         </button>
       </div>
     </div>
@@ -579,6 +581,8 @@ function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp
 
 function PoolDetailView({ st }) {
   const { search } = useLocation();
+  const history = useHistory();
+  const { withBaseUrl } = useBaseUrlUtils();
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const poolId = useMemo(
     () => params.get('id') || st.hubPoolId || st.pools[0]?.poolId,
@@ -593,11 +597,12 @@ function PoolDetailView({ st }) {
   const [err, setErr] = useState(null);
   const [clDraftBand, setClDraftBand] = useState(null);
   const [cfgOpen, setCfgOpen] = useState(false);
+  const [exitOpen, setExitOpen] = useState(false);
+  const [redeemProv, setRedeemProv] = useState(null);
 
-  // Full-range deposit / redeem state
+  // Full-range deposit state
   const [depXStr, setDepXStr] = useState('');
   const [depCheck, setDepCheck] = useState(null);
-  const [ackUnclaimed, setAckUnclaimed] = useState(false);
 
   const moreRef = useRef(null);
   useDismiss(moreRef, moreOpen, () => setMoreOpen(false));
@@ -682,6 +687,10 @@ function PoolDetailView({ st }) {
   const fees = poolFees(pool);
   const aprVal = poolApr(pool, st.tokens);
   const fees24Erg = toNum(pool.fees24hErg || 0, 9);
+  const refreshAt = pool.creationHeight ? Number(pool.creationHeight) + REFRESH_AGE_BLOCKS : null;
+  const poolRefreshable = isCLPool
+    ? !!myPosition?.refreshEligible || (refreshAt != null && st.height > refreshAt)
+    : refreshAt != null && st.height > refreshAt;
 
   const copyText = (val, label) => {
     navigator.clipboard?.writeText(val);
@@ -696,7 +705,6 @@ function PoolDetailView({ st }) {
       const res = await api.executeHubOp(op, { poolId: pool.poolId, expectedPoolBoxId: pool.poolBoxId, ...body });
       dx.notify(okTitle, `Tx ${shortId(res.txId)}`, 'good');
       setDepXStr('');
-      setAckUnclaimed(false);
       await dx.refresh();
     } catch (e) {
       setErr(e?.message || `Failed to ${op}.`);
@@ -761,25 +769,48 @@ function PoolDetailView({ st }) {
               <div className={s.menu} role="menu">
                 <button
                   type="button"
-                  disabled
-                  title="Storage-rent refresh is currently disabled"
+                  disabled={!poolRefreshable || !!busy}
+                  title={poolRefreshable ? 'Renew the pool box before storage rent is charged' : 'Not yet eligible for storage-rent refresh'}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    if (!st.hasKey) return dx.openSettings();
+                    if (isCLPool) handlePositionOp('refresh');
+                    else runHubAction('refresh', {}, 'Pool box refreshed');
+                  }}
                 >
                   <Icon name="refresh" size={15} />
                   <span>
                     <strong>Refresh pool box</strong>
-                    <small>Storage rent renewal · currently disabled</small>
+                    <small>
+                      {poolRefreshable
+                        ? 'Storage rent renewal · eligible now'
+                        : refreshAt
+                          ? `Storage rent renewal · eligible at #${refreshAt.toLocaleString('en-US')}`
+                          : 'Storage rent renewal · not yet eligible'}
+                    </small>
                   </span>
                 </button>
                 {!isCLPool && (
                   <button
                     type="button"
-                    disabled
-                    title="Vault storage-rent refresh is currently disabled"
+                    disabled={!poolRefreshable || !!busy}
+                    title={poolRefreshable ? 'Renew the fee vault box' : 'Not yet eligible for storage-rent refresh'}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      if (!st.hasKey) return dx.openSettings();
+                      runHubAction('refresh-vault', {}, 'Vault box refreshed');
+                    }}
                   >
                     <Icon name="refresh" size={15} />
                     <span>
                       <strong>Refresh vault</strong>
-                      <small>Vault rent renewal · currently disabled</small>
+                      <small>
+                        {poolRefreshable
+                          ? 'Vault rent renewal · eligible now'
+                          : refreshAt
+                            ? `Vault rent renewal · eligible at #${refreshAt.toLocaleString('en-US')}`
+                            : 'Vault rent renewal · not yet eligible'}
+                      </small>
                     </span>
                   </button>
                 )}
@@ -929,7 +960,7 @@ function PoolDetailView({ st }) {
                   <div>
                     <dt>Fees earned</dt>
                     <dd>
-                      {fmtBps(fees.protectedBps)} protected · {fmtBps(fees.publicBps, 0)} public
+                      {fmtBps(fees.protectedBps)} protected · {fmtBps(fees.publicBps)} public
                     </dd>
                   </div>
                   {depEst && (
@@ -991,10 +1022,13 @@ function PoolDetailView({ st }) {
                 ) : (
                   myProvisions.map((pr) => {
                     const hasFees = big(pr.accruedX) > 0n || big(pr.accruedY) > 0n;
+                    const hasPending = big(pr.pendingX ?? 0) > 0n || big(pr.pendingY ?? 0) > 0n;
+                    const behind = !pr.closesPool && (hasFees || pr.checkpointCurrent === false);
                     return (
                       <div key={pr.provisionBoxId} className={s.provSummary}>
                         <div className={s.provHead}>
                           <strong>Your position · {fmtPct((pr.shareBps || 0) / 10000)}</strong>
+                          {pr.closesPool && <Tag tone="warn">Sole LP · closes pool</Tag>}
                           <small>{shortId(pr.provisionBoxId, 6, 4)}</small>
                         </div>
                         <dl className={s.rows}>
@@ -1010,9 +1044,22 @@ function PoolDetailView({ st }) {
                               {fmtRaw(pr.accruedX, decX)} {tokX.ticker} · {fmtRaw(pr.accruedY, decY)} {tokY.ticker}
                             </dd>
                           </div>
+                          {hasPending && (
+                            <div>
+                              <dt>Unflushed pool share</dt>
+                              <dd>
+                                {fmtRaw(pr.pendingX, decX)} {tokX.ticker} · {fmtRaw(pr.pendingY, decY)} {tokY.ticker}{' '}
+                                {!pr.closesPool && (
+                                  <button type="button" className={s.inlineLink} onClick={() => setTab('flush')}>
+                                    Flush
+                                  </button>
+                                )}
+                              </dd>
+                            </div>
+                          )}
                         </dl>
 
-                        {hasFees && (
+                        {behind && (
                           <button
                             type="button"
                             className={s.cta}
@@ -1025,26 +1072,20 @@ function PoolDetailView({ st }) {
                           </button>
                         )}
 
-                        {hasFees && (
-                          <label className={s.checkRow}>
-                            <input
-                              type="checkbox"
-                              checked={ackUnclaimed}
-                              onChange={(e) => setAckUnclaimed(e.target.checked)}
-                            />
-                            <span>Redeem without claiming fees first (forfeits unclaimed fees)</span>
-                          </label>
+                        {behind && (
+                          <p className={s.popNote}>
+                            V2 only redeems a shared-pool provision once its fee checkpoint is current. Claim first,
+                            then redeem.
+                          </p>
                         )}
 
                         <button
                           type="button"
                           className={`${s.ghostBtn} ${s.fullWidthBtn}`}
-                          disabled={busy === 'redeem' || (hasFees && !ackUnclaimed)}
-                          onClick={() =>
-                            runHubAction('redeem', { provisionBoxId: pr.provisionBoxId }, 'Position redeemed')
-                          }
+                          disabled={!!busy}
+                          onClick={() => setRedeemProv(pr)}
                         >
-                          {busy === 'redeem' ? 'Redeeming…' : 'Redeem full position'}
+                          {pr.closesPool ? 'Redeem & close pool' : 'Redeem full position'}
                         </button>
                       </div>
                     );
@@ -1099,13 +1140,31 @@ function PoolDetailView({ st }) {
                 busy={busy}
                 onOp={handlePositionOp}
                 onConfigure={() => setCfgOpen(true)}
+                onExit={() => setExitOpen(true)}
               />
             )}
           </section>
         </div>
       </div>
 
-      {cfgOpen && myPosition && <ConfigureCLModal pos={myPosition} onClose={() => setCfgOpen(false)} />}
+      {cfgOpen && myPosition && <ConfigureCLModal pos={myPosition} st={st} onClose={() => setCfgOpen(false)} />}
+      {exitOpen && myPosition && (
+        <ExitCLModal
+          pos={myPosition}
+          st={st}
+          onClose={() => setExitOpen(false)}
+          onExited={() => history.push(withBaseUrl(`${V2_ROOT}/positions`))}
+        />
+      )}
+      {redeemProv && (
+        <RedeemProvisionModal
+          prov={redeemProv}
+          pool={pool}
+          st={st}
+          onClose={() => setRedeemProv(null)}
+          onClosedPool={() => history.push(withBaseUrl(`${V2_ROOT}/pools`))}
+        />
+      )}
     </div>
   );
 }
@@ -1113,7 +1172,7 @@ function PoolDetailView({ st }) {
 /** LithosDex V2 single-pool detail page (`/dex/v2/pool?id=...`). */
 export default function PoolPage() {
   return (
-    <Shell view="pool" title="Pool" description="Inspect a LithosDex V2 pool, its APR, recent activity, liquidity resizing and CL ranges.">
+    <Shell view="pool" title="Pool" description="Inspect a LithosDex V2 pool, its APR, recent activity, liquidity resizing, redemptions, storage-rent refreshes and CL ranges.">
       {(st) => <PoolDetailView st={st} />}
     </Shell>
   );

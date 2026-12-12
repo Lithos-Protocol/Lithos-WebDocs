@@ -17,6 +17,7 @@ function SwapView({ st }) {
   const [chartInv, setChartInv] = useState(false);
   const [cfg, setCfg] = useState(DEFAULTS);
   const [chartOn, setChartOn] = useState(true);
+  const [limitPrice, setLimitPrice] = useState(null);
 
   useEffect(() => {
     const params = new URLSearchParams(search);
@@ -67,12 +68,19 @@ function SwapView({ st }) {
   }, [st.pools, tin, tout]);
 
   const [ca, cb] = chartInv ? [tout, tin] : [tin, tout];
+  const chartLimitPrice = limitPrice && limitPrice > 0 ? (chartInv ? 1 / limitPrice : limitPrice) : null;
 
   return (
     <div className={`${s.grid} ${chartOn ? '' : s.gridSolo}`}>
       {chartOn && (
         <div className={s.leftCol}>
-          <PriceChart base={ca} quote={cb} st={st} onInvert={() => setChartInv((v) => !v)} />
+          <PriceChart
+            base={ca}
+            quote={cb}
+            st={st}
+            onInvert={() => setChartInv((v) => !v)}
+            limitPrice={chartLimitPrice}
+          />
           <ActivityDropdown pool={primaryPool} st={st} />
           <Orders st={st} />
         </div>
@@ -86,6 +94,7 @@ function SwapView({ st }) {
           setCfg={setCfg}
           chartOn={chartOn}
           toggleChart={toggleChart}
+          onLimitPriceChange={setLimitPrice}
           st={st}
         />
         {!chartOn && <ActivityDropdown pool={primaryPool} st={st} />}
@@ -98,7 +107,7 @@ function SwapView({ st }) {
 /** LithosDex V2 Swap page (`/dex/v2`). */
 export default function DexV2SwapPage() {
   return (
-    <Shell view="swap" title="Swap" description="Trade on LithosDex V2 with protected settlement, public swaps, implicit multi-hop routing and TWAP streams.">
+    <Shell view="swap" title="Swap" description="Trade on LithosDex V2 with protected settlement, public swaps, limit orders, implicit multi-hop routing and TWAP streams.">
       {(st) => <SwapView st={st} />}
     </Shell>
   );

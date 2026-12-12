@@ -1,57 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Shell from './Shell';
 import * as api from './api';
 import { dx } from './store';
-import { Callout, Icon, Modal, Pager, Tag, TokenIcon, usePaged } from './ui';
+import { Callout, Icon, Modal, Pager, Seg, Tag, TokenIcon, usePaged } from './ui';
 import {
+  MAX_AUCTION_BATCH,
   auctionCurvePoints,
   auctionPriceAt,
+  big,
   blocksToTime,
   decimalsOf,
   fmtNanoErg,
   fmtPct,
   fmtRaw,
   shortId,
-  toNum,
 } from './math';
+import AuctionStage from './AuctionStage';
+import SigmaAuctions, { useSigmaAuctions } from './SigmaAuctions';
+import LotEditor from './LotEditor';
 import s from './dexv2.module.css';
-
-/** Small falling Dutch-halving schedule curve matching SigmaFi's auction cards. */
-function AuctionCurve({ auction, height, color = 'var(--ask)' }) {
-  const pts = useMemo(() => auctionCurvePoints(auction), [auction]);
-  const w = 280;
-  const h = 112;
-  const top = 60;
-  const x0 = pts[0].x;
-  const x1 = pts[pts.length - 1].x;
-  const hi = Math.max(...pts.map((p) => p.y)) || 1;
-  const X = (x) => 4 + ((x - x0) / (x1 - x0 || 1)) * (w - 8);
-  const Y = (y) => h - 8 - (y / hi) * (h - 8 - top);
-  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join('');
-  const nx = Math.min(Math.max(height, x0), x1);
-  const curY = auctionPriceAt(auction, nx) ?? pts[0].y;
-
-  return (
-    <div className={s.aucCurve} style={{ height: h }} aria-hidden="true">
-      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-        <path d={`${d}L${X(x1)},${h}L${X(x0)},${h}Z`} fill={color} opacity=".09" />
-        <path d={d} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-        <line
-          x1={X(nx)}
-          x2={X(nx)}
-          y1={Math.max(2, top - 10)}
-          y2={h}
-          stroke="#ececf4"
-          strokeWidth="1"
-          strokeDasharray="2 3"
-          opacity=".45"
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
-      <i style={{ left: `${(X(nx) / w) * 100}%`, top: Y(curY), background: color }} />
-    </div>
-  );
-}
 
 function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
   const [quote, setQuote] = useState(null);
@@ -77,8 +44,10 @@ function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
     };
   }, [boxIds.join(',')]);
 
+  const shortErg = !!(st.hasKey && st.wallet && quote && (st.balances.ERG ?? 0n) < big(quote.totalPayNanoErg));
+
   const confirm = async () => {
-    if (!quote) return;
+    if (!quote || shortErg) return;
     setBuying(true);
     setErr(null);
     try {
@@ -99,14 +68,15 @@ function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
 
   return (
     <Modal
-      title={boxIds.length === 1 ? 'Buy rollup fee auction' : `Buy ${boxIds.length} fee auctions`}
-      eyebrow="Batch buy"
+      title={boxIds.length === 1 ? 'Review purchase' : `Review ${boxIds.length} auctions`}
+      eyebrow="Rollup fees"
+      icon="gavel"
       onClose={onClose}
       foot={
         <button
           type="button"
-          className={`${s.cta} ${s.ctaModal}`}
-          disabled={st.hasKey && (loading || buying || !quote)}
+          className={`${s.cta} ${s.ctaModal} ${shortErg ? s.ctaBad : ''}`}
+          disabled={st.hasKey && (loading || buying || !quote || shortErg)}
           onClick={() => (!st.hasKey ? dx.openSettings() : confirm())}
           data-autofocus
         >
@@ -115,9 +85,11 @@ function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
               ? 'Connect client API key'
               : buying
                 ? 'Signing & buying…'
-                : quote
-                  ? `Pay ${fmtNanoErg(quote.totalPayNanoErg, 4)} ERG`
-                  : 'Quoting…'}
+                : shortErg
+                  ? 'Not enough ERG'
+                  : quote
+                    ? `Pay ${fmtNanoErg(quote.totalPayNanoErg, 4)} ERG`
+                    : 'Quoting…'}
           </span>
         </button>
       }
@@ -164,7 +136,7 @@ function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
             </div>
           </dl>
           <p className={s.reviewNote}>
-            <Icon name="info" size={13} /> Buying pays the ERG straight into an ERG-only rollup fee box for Lithos miners.
+            <Icon name="info" size={13} /> Your ERG goes to the rollup fee box for Lithos miners.
           </p>
         </>
       )}
@@ -173,39 +145,91 @@ function BuyAuctionModal({ boxIds, st, onClose, onBought }) {
 }
 
 function AuctionsView({ st }) {
+  const [tab, setTab] = useState('rollup');
+  const [market, setMarket] = useState('all');
+  const [creating, setCreating] = useState(false);
+  const sigma = useSigmaAuctions(st);
+  const description = {
+    rollup: 'Buy tokens from the Lithos rollup with ERG. Prices fall over time.',
+    lots: 'Buy or sell a basket of assets through SigmaFi.',
+    vaults: 'Buy collateral from liquidated SigmaFi bonds.',
+  };
+  return (
+    <div className={s.pageStack}>
+      <div className={s.pageHead}>
+        <div>
+          <h1>Auctions</h1>
+          <p>{description[tab]}</p>
+        </div>
+        <button type="button" className={s.primaryLinkBtn} onClick={() => setCreating(true)}>
+          <Icon name="plus" /> Create lot auction
+        </button>
+      </div>
+      <div className={s.filterBar}>
+        <Seg label="Auction type" className={s.auctionTabs} value={tab} onChange={setTab} options={[
+          ['rollup', <><Icon name="cube" />Rollup fees<b>{st.auctions.length}</b></>],
+          ['lots', <><Icon name="layers" />Lots{sigma.data && <b>{sigma.data.lots.length}</b>}</>],
+          ['vaults', <><Icon name="shield" />Liquidations{sigma.data && <b>{sigma.data.vaults.length}</b>}</>],
+        ]} />
+        {tab !== 'rollup' && (
+          <Seg label="Payment currency" value={market} onChange={setMarket}
+            options={[['all', 'All markets'], ['ERG', 'ERG'], ['SigUSD', 'SigUSD']]} />
+        )}
+      </div>
+      {tab === 'rollup'
+        ? <RollupAuctions st={st} />
+        : <SigmaAuctions key={tab} tab={tab} market={market} st={st} sigma={sigma} />}
+      {creating && (
+        <LotEditor st={st} sigma={sigma} onClose={() => setCreating(false)}
+          onCreated={() => { setCreating(false); setMarket('all'); setTab('lots'); }} />
+      )}
+    </div>
+  );
+}
+
+function RollupAuctions({ st }) {
   const [selected, setSelected] = useState([]);
   const [buyingIds, setBuyingIds] = useState(null);
 
   const auctions = st.auctions || [];
   const paged = usePaged(auctions, 10);
+  const atCap = selected.length >= MAX_AUCTION_BATCH;
   const toggleSelect = (id) =>
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= MAX_AUCTION_BATCH ? prev : [...prev, id],
+    );
+
+  // Drop selections that are no longer live (bought, expired or not yet buyable).
+  useEffect(() => {
+    const live = new Set(auctions.filter((a) => a.buyableNow).map((a) => a.boxId));
+    setSelected((prev) => {
+      const next = prev.filter((id) => live.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [auctions]);
 
   return (
     <div className={s.pageStack}>
-      <div className={s.pageHead}>
-        <div>
-          <h1>Rollup fee auctions</h1>
-          <p>
-            Tokens earned by the Lithos rollup sell in falling-price Dutch auctions. Buying pays ERG directly into the
-            rollup's fee box.
-          </p>
+      {selected.length > 0 && (
+        <div className={s.pageActions}>
+          <button type="button" className={s.ghostBtn} onClick={() => setSelected([])}>
+            Clear ({selected.length})
+          </button>
+          <button type="button" className={`${s.cta} ${s.ctaCompact}`} onClick={() => setBuyingIds(selected)}>
+            <span>Buy {selected.length} selected</span>
+          </button>
         </div>
-        {selected.length > 0 && (
-          <div className={s.pageActions}>
-            <button type="button" className={s.ghostBtn} onClick={() => setSelected([])}>
-              Clear ({selected.length})
-            </button>
-            <button type="button" className={`${s.cta} ${s.ctaCompact}`} onClick={() => setBuyingIds(selected)}>
-              <span>Buy {selected.length} selected</span>
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       {st.auctionsError && st.connected && (
         <Callout tone="warn" icon="info">
           Could not read the auctions: {st.auctionsError}
+        </Callout>
+      )}
+
+      {atCap && (
+        <Callout tone="plain" icon="info">
+          You&apos;ve selected the maximum of {MAX_AUCTION_BATCH} auctions one transaction can buy.
         </Callout>
       )}
 
@@ -223,30 +247,16 @@ function AuctionsView({ st }) {
 
             return (
               <article key={a.boxId} className={`${s.aucCard} ${isSel ? s.aucCardSel : ''}`} style={{ '--i': i }}>
-                <div className={s.aucStage}>
-                  <AuctionCurve auction={a} height={st.height} color={color} />
-                  <div className={s.aucStageTop}>
-                    <div className={s.aucNow}>
-                      <span>{a.atFloor ? 'At floor (0 ERG)' : 'Price now'}</span>
-                      <strong>
-                        {fmtNanoErg(a.currentPriceNanoErg, 4)}
-                        <small>ERG</small>
-                      </strong>
-                    </div>
-                    <div className={s.aucMeta}>
-                      {a.atFloor ? (
-                        <Tag tone="good">At floor</Tag>
-                      ) : !a.buyableNow ? (
-                        <Tag tone="warn">Opens next block</Tag>
-                      ) : profitable ? (
-                        <Tag tone="good">{fmtPct(disc, 1)} below mkt</Tag>
-                      ) : (
-                        <Tag tone="plain">Halving in {blocksToHalf} blks</Tag>
-                      )}
-                      <small>{a.atFloor ? 'Pay miner fee only' : `Floor in ${blocksToTime(blocksToFloor)}`}</small>
-                    </div>
-                  </div>
-                </div>
+                <AuctionStage
+                  pts={auctionCurvePoints(a)} height={st.height} current={auctionPriceAt(a, st.height)}
+                  color={color} label={a.atFloor ? 'At floor (0 ERG)' : 'Price now'}
+                  value={fmtNanoErg(a.currentPriceNanoErg, 4)} unit="ERG"
+                  tag={a.atFloor ? <Tag tone="good">At floor</Tag>
+                    : !a.buyableNow ? <Tag tone="warn">Opens next block</Tag>
+                    : profitable ? <Tag tone="good">{fmtPct(disc, 1)} below market</Tag>
+                    : <Tag>Halving in {blocksToHalf} {blocksToHalf === 1 ? 'block' : 'blocks'}</Tag>}
+                  note={a.atFloor ? 'Pay miner fee only' : `Floor in ${blocksToTime(blocksToFloor)}`}
+                />
 
                 <div className={s.aucBody}>
                   <div className={s.aucHead}>
@@ -257,8 +267,22 @@ function AuctionsView({ st }) {
                       </h3>
                       <small>{shortId(a.boxId, 6, 4)}</small>
                     </div>
-                    <label className={s.aucCheck} title="Select for batch buy">
-                      <input type="checkbox" checked={isSel} onChange={() => toggleSelect(a.boxId)} />
+                    <label
+                      className={s.aucCheck}
+                      title={
+                        !a.buyableNow
+                          ? 'Opens next block'
+                          : !isSel && atCap
+                            ? `Batch limit is ${MAX_AUCTION_BATCH} auctions per transaction`
+                            : 'Select for batch buy'
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSel}
+                        disabled={!a.buyableNow || (!isSel && atCap)}
+                        onChange={() => toggleSelect(a.boxId)}
+                      />
                     </label>
                   </div>
 
@@ -324,10 +348,10 @@ function AuctionsView({ st }) {
   );
 }
 
-/** LithosDex V2 Rollup Fee Auctions page (`/dex/v2/auctions`). */
+/** LithosDex V2 Auctions page (`/dex/v2/auctions`). */
 export default function AuctionsPage() {
   return (
-    <Shell view="auctions" title="Auctions" description="Buy LithosDex V2 rollup fee Dutch auctions and pay ERG into the rollup fee box.">
+    <Shell view="auctions" title="Auctions" description="Browse rollup fees, SigmaFi lots and collateral liquidations, or create a lot auction.">
       {(st) => <AuctionsView st={st} />}
     </Shell>
   );

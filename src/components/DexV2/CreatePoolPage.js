@@ -5,7 +5,7 @@ import * as api from './api';
 import { dx } from './store';
 import { TokenModal } from './Overlays';
 import { Callout, Icon, PairIcons, Tag, TokenIcon } from './ui';
-import { decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, parseRaw, shortId, toNum } from './math';
+import { MIN_FEE_NANO, MIN_RENT_NANO, big, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, parseRaw, shortId, toNum } from './math';
 import s from './dexv2.module.css';
 
 const STEPS = [
@@ -39,6 +39,7 @@ function CreatePoolView({ st }) {
   const [pubPct, setPubPct] = useState('1.00');
   const [protPaidPct, setProtPaidPct] = useState('0.15');
   const [pubPaidPct, setPubPaidPct] = useState('0.20');
+  const [rentStr, setRentStr] = useState('0.01');
 
   const [checkQuote, setCheckQuote] = useState(null);
   const [checkErr, setCheckErr] = useState(null);
@@ -55,6 +56,19 @@ function CreatePoolView({ st }) {
   const decY = decimalsOf(tokY);
   const rawX = useMemo(() => parseRaw(amtXStr, decX) ?? 0n, [amtXStr, decX]);
   const rawY = useMemo(() => parseRaw(amtYStr, decY) ?? 0n, [amtYStr, decY]);
+  const rentRaw = useMemo(() => parseRaw(rentStr, 9) ?? 0n, [rentStr]);
+  const rentLow = rentRaw < MIN_RENT_NANO;
+  const rentBuffer = rentLow ? MIN_RENT_NANO : rentRaw;
+
+  // Wallet coverage: token sides plus the whole creation value (reserves in ERG + vault/box ERG) and the
+  // funding transaction's miner fee. Later stages pay their own fees from the stage box.
+  const shortX = !!(st.wallet && tokenX !== 'ERG' && rawX > 0n && rawX > (st.balances[tokenX] ?? 0n));
+  const shortY = !!(st.wallet && tokenY !== 'ERG' && rawY > 0n && rawY > (st.balances[tokenY] ?? 0n));
+  const ergNeeded = checkQuote
+    ? big(checkQuote.creationValueNanoErg) + MIN_FEE_NANO
+    : (tokenX === 'ERG' ? rawX : 0n) + (tokenY === 'ERG' ? rawY : 0n) + rentBuffer + MIN_FEE_NANO;
+  const shortErg = !!(st.wallet && (rawX > 0n || rawY > 0n) && ergNeeded > (st.balances.ERG ?? 0n));
+  const shortAny = shortX || shortY || shortErg;
 
   const policyStrings = useMemo(() => {
     const pubBps = Math.max(10, Math.min(500, Math.round((parseFloat(pubPct) || 1) * 100)));
@@ -81,6 +95,7 @@ function CreatePoolView({ st }) {
             tokenY,
             amountX: String(rawX),
             amountY: String(rawY),
+            rentBuffer: String(rentBuffer),
             policy: policyStrings,
           },
           { signal: ac.signal },
@@ -101,7 +116,7 @@ function CreatePoolView({ st }) {
       clearTimeout(t);
       ac.abort();
     };
-  }, [step, tokenX, tokenY, rawX, rawY, policyStrings]);
+  }, [step, tokenX, tokenY, rawX, rawY, rentBuffer, policyStrings]);
 
   const pickToken = (id) => {
     userPickedRef.current = true;
@@ -116,7 +131,7 @@ function CreatePoolView({ st }) {
   };
 
   const handleCreate = async () => {
-    if (!ackLocked || !checkQuote) return;
+    if (!ackLocked || !checkQuote || shortAny) return;
     setCreating(true);
     setCreateErr(null);
     try {
@@ -125,11 +140,19 @@ function CreatePoolView({ st }) {
         tokenY,
         amountX: String(rawX),
         amountY: String(rawY),
+        rentBuffer: String(rentBuffer),
         policy: policyStrings,
         acknowledgeLocked: true,
       });
       setCreated(res);
-      dx.notify('V2 pool created', `Pool ${shortId(res.poolNft, 8, 6)} broadcast across 5 stages.`);
+      const ok = !res.outcome || res.outcome === 'accepted';
+      dx.notify(
+        ok ? 'V2 pool created' : 'Pool creation stopped',
+        ok
+          ? `Pool ${shortId(res.poolNft, 8, 6)} broadcast across 5 stages.`
+          : `A stage was ${res.outcome}. Stranded stages can be advanced permissionlessly.`,
+        ok ? 'good' : 'warn',
+      );
       await dx.refresh();
     } catch (e) {
       setCreateErr(e?.message || 'Pool creation failed.');
@@ -152,7 +175,6 @@ function CreatePoolView({ st }) {
             <span>Create pool</span>
           </div>
           <h1>Create full-range pool</h1>
-          <p>Launch a genesis-verified LithosDex V2 full-range pool through the staged creation contract.</p>
         </div>
       </div>
 
@@ -181,9 +203,16 @@ function CreatePoolView({ st }) {
         <section className={s.card}>
           {created ? (
             <div className={s.liqStack}>
-              <Callout tone="good" icon="check">
-                <strong>Pool created and broadcast!</strong> All five creation stages have been submitted to the node.
-              </Callout>
+              {!created.outcome || created.outcome === 'accepted' ? (
+                <Callout tone="good" icon="check">
+                  <strong>Pool created and broadcast!</strong> All five creation stages have been submitted to the node.
+                </Callout>
+              ) : (
+                <Callout tone={created.outcome === 'rejected' ? 'bad' : 'warn'} icon="alert">
+                  <strong>Creation stopped at a stage that was {created.outcome}.</strong> Later stages were not sent.
+                  Stranded creation boxes pay their own fees and can be advanced permissionlessly by any client.
+                </Callout>
+              )}
 
               <dl className={s.rows}>
                 <div>
@@ -202,9 +231,12 @@ function CreatePoolView({ st }) {
 
               <div className={s.stageList}>
                 {(created.steps || []).map((stRow, idx) => (
-                  <div key={stRow.step} className={s.stageRow}>
+                  <div key={stRow.step} className={s.stageRow} title={stRow.reason || undefined}>
                     <span className={s.stageIdx}>{idx + 1}</span>
-                    <span className={s.stageName}>{stRow.step}</span>
+                    <span className={s.stageName}>
+                      {stRow.step}
+                      {stRow.outcome !== 'accepted' && stRow.reason && <small> · {stRow.reason}</small>}
+                    </span>
                     <span className={s.stageTx}>{shortId(stRow.txId, 6, 4)}</span>
                     <Tag tone={stRow.outcome === 'accepted' ? 'good' : 'warn'}>{stRow.outcome}</Tag>
                   </div>
@@ -239,8 +271,7 @@ function CreatePoolView({ st }) {
                 </button>
               </div>
               <p className={s.popNote}>
-                The client canonicalizes pair order on chain (ERG is always X; on token/token pairs the lower signed
-                token ID is X).
+                The client sorts the pair automatically. ERG comes first, then tokens by signed ID.
               </p>
               <button type="button" className={s.cta} disabled={tokenX === tokenY} onClick={() => setStep(2)}>
                 <span>Continue to liquidity & fees</span>
@@ -255,7 +286,7 @@ function CreatePoolView({ st }) {
                 </button>
               </div>
 
-              <div className={`${s.field} ${s.fieldPay}`}>
+              <div className={`${s.field} ${s.fieldPay} ${shortX || (tokenX === 'ERG' && shortErg) ? s.fieldBad : ''}`}>
                 <div className={s.fieldTop}>
                   <label htmlFor="cr-x">Starting {tokX.ticker}</label>
                   {st.wallet && <span className={s.fieldBal}>Bal {fmtRaw(st.balances[tokenX] ?? 0n, decX)}</span>}
@@ -276,7 +307,7 @@ function CreatePoolView({ st }) {
                 </div>
               </div>
 
-              <div className={`${s.field} ${s.fieldPay}`}>
+              <div className={`${s.field} ${s.fieldPay} ${shortY ? s.fieldBad : ''}`}>
                 <div className={s.fieldTop}>
                   <label htmlFor="cr-y">Starting {tokY.ticker}</label>
                   {st.wallet && <span className={s.fieldBal}>Bal {fmtRaw(st.balances[tokenY] ?? 0n, decY)}</span>}
@@ -322,6 +353,32 @@ function CreatePoolView({ st }) {
                 </div>
               </div>
 
+              <div className={s.formField}>
+                <label htmlFor="cr-rent" className={s.popLabel}>
+                  Rent buffer (ERG, min {fmtNanoErg(MIN_RENT_NANO, 2)}) — funds future storage-rent refreshes
+                </label>
+                <input
+                  id="cr-rent"
+                  className={s.textIn}
+                  inputMode="decimal"
+                  value={rentStr}
+                  onChange={(e) => setRentStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                />
+                {rentLow && (
+                  <small className={s.fieldHint}>Below the minimum — {fmtNanoErg(MIN_RENT_NANO, 2)} ERG will be used.</small>
+                )}
+              </div>
+
+              {shortAny && (
+                <Callout tone="bad" icon="alert">
+                  {shortX
+                    ? `Not enough ${tokX.ticker} in your wallet.`
+                    : shortY
+                      ? `Not enough ${tokY.ticker} in your wallet.`
+                      : `Not enough ERG: creation needs ${fmtNanoErg(ergNeeded, 4)} ERG including reserves, rent and the funding fee.`}
+                </Callout>
+              )}
+
               {checkErr && <Callout tone="bad" icon="alert">{checkErr}</Callout>}
               {(checkQuote?.warnings || []).map((w, i) => (
                 <Callout key={i} tone="warn" icon="alert">
@@ -332,10 +389,10 @@ function CreatePoolView({ st }) {
               <button
                 type="button"
                 className={s.cta}
-                disabled={checking || !checkQuote}
+                disabled={checking || !checkQuote || shortAny}
                 onClick={() => setStep(3)}
               >
-                <span>{checking ? 'Validating…' : 'Review & create'}</span>
+                <span>{checking ? 'Validating…' : shortAny ? 'Insufficient wallet balance' : 'Review & create'}</span>
               </button>
             </div>
           ) : (
@@ -375,6 +432,10 @@ function CreatePoolView({ st }) {
                   <dd>{checkQuote ? `${fmtNanoErg(checkQuote.creationValueNanoErg, 4)} ERG` : '—'}</dd>
                 </div>
                 <div>
+                  <dt>Rent buffer</dt>
+                  <dd>{fmtNanoErg(checkQuote?.rentBuffer ?? rentBuffer, 4)} ERG</dd>
+                </div>
+                <div>
                   <dt>Network fees (5 stages)</dt>
                   <dd>{checkQuote ? `${fmtNanoErg(checkQuote.networkFeeNanoErg, 4)} ERG` : '0.005 ERG'}</dd>
                 </div>
@@ -397,8 +458,8 @@ function CreatePoolView({ st }) {
 
               <button
                 type="button"
-                className={s.cta}
-                disabled={creating || !ackLocked || !checkQuote}
+                className={`${s.cta} ${shortAny ? s.ctaBad : ''}`}
+                disabled={creating || !ackLocked || !checkQuote || shortAny}
                 onClick={() => (!st.hasKey ? dx.openSettings() : handleCreate())}
               >
                 <span>
@@ -406,7 +467,9 @@ function CreatePoolView({ st }) {
                     ? 'Connect your client'
                     : creating
                       ? 'Pre-signing & broadcasting 5 stages…'
-                      : 'Create pool'}
+                      : shortAny
+                        ? 'Insufficient wallet balance'
+                        : 'Create pool'}
                 </span>
               </button>
             </div>

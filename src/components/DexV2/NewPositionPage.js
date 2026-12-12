@@ -72,7 +72,7 @@ function NewPositionView({ st }) {
         </div>
         <div className={s.poolTopRight}>
           <Link to={`${V2_ROOT}/pools`} className={s.ghostBtn}>
-            Or add full-range liquidity
+            Add full-range liquidity
           </Link>
         </div>
       </div>
@@ -89,15 +89,14 @@ function NewPositionView({ st }) {
           />
 
           <aside className={s.wizardAside}>
-            <h3>How V2 concentrated-liquidity positions work</h3>
+            <h3>How it works</h3>
             <p>
-              Each CL position is an independent single-owner V2 pool with your chosen price band, fee tier, and
-              compounding policy, controlled by a bearer owner NFT in your wallet.
+              Each position is a separate pool. Whoever holds its owner NFT controls the liquidity, price range, fees and compounding.
             </p>
             <ul className={s.asideNotes}>
-              <li>Minting uses a safe 2-step flow: fund the request box, then execute to activate the position NFT (or refund any time before step 2).</li>
-              <li>Swaps route through your position automatically whenever spot price is inside your band — earning higher fee density than full-range liquidity.</li>
-              <li>You can resize liquidity, reconfigure fees or range, sweep accrued fees, or exit completely at any time from Positions or the position's pool page.</li>
+              <li>Fund the request, then mint the position. You can request a refund before minting.</li>
+              <li>Swaps can use your liquidity while the price is in range.</li>
+              <li>Adjust the position, claim fees or exit from Positions.</li>
             </ul>
           </aside>
         </div>

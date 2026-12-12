@@ -3,7 +3,7 @@ import Link from '@docusaurus/Link';
 import { useHistory } from '@docusaurus/router';
 import { useBaseUrlUtils } from '@docusaurus/useBaseUrl';
 import Shell, { V2_ROOT } from './Shell';
-import { Icon, PairIcons, Pager, Seg, Tag, usePaged } from './ui';
+import { Callout, Icon, PairIcons, Pager, Seg, Tag, usePaged } from './ui';
 import { fmtApr, fmtBps, fmtCompact, fmtPct, poolApr, poolFees, poolLiquidityErg, shortId, toNum } from './math';
 import s from './dexv2.module.css';
 
@@ -55,8 +55,8 @@ function PoolsView({ st }) {
     <div className={s.pageStack}>
       <div className={s.pageHead}>
         <div>
-          <h1>Pools</h1>
-          <p>Authenticated V2 hubs, full-range pools and concentrated-liquidity positions.</p>
+          <h1>Liquidity pools</h1>
+          <p>Compare trading volume, fees and returns across V2 pools.</p>
         </div>
         <div className={s.pageActions}>
           <Link to={`${V2_ROOT}/create`} className={s.primaryLinkBtn}>
@@ -88,17 +88,24 @@ function PoolsView({ st }) {
         </label>
       </div>
 
+      {st.poolsTruncated && (
+        <Callout tone="warn" icon="info">
+          The client returned a truncated pool list. Only the deepest pools are shown — search by token or open a pool by
+          ID to reach the rest.
+        </Callout>
+      )}
+
       <section className={s.tablePanel} aria-label="V2 pools">
         <div className={s.tableWrap}>
           <table className={s.table}>
             <thead>
               <tr>
                 <th>Pair</th>
-                <th>Kind</th>
+                <th>Type</th>
                 <th className={s.numCol}>Liquidity</th>
                 <th className={s.numCol}>24h volume</th>
                 <th className={s.numCol} title="Annualized 24h pool fees divided by active liquidity">Est. APR</th>
-                <th className={s.numCol}>Fees (prot / pub)</th>
+                <th className={s.numCol}>Protected / Public</th>
                 <th className={s.numCol}>Your share</th>
                 <th aria-label="Open" />
               </tr>
@@ -126,7 +133,7 @@ function PoolsView({ st }) {
                     </td>
                     <td>
                       {p.isHub ? (
-                        <Tag tone="prot">Hub</Tag>
+                        <Tag tone="prot"><Icon name="cube" size={12} /> Hub</Tag>
                       ) : p.kind === 'CL' ? (
                         <Tag tone="ask">CL</Tag>
                       ) : (
@@ -143,9 +150,9 @@ function PoolsView({ st }) {
                       )}
                     </td>
                     <td className={s.numCol}>
-                      <span className={s.feeProt}>{fmtBps(fees.protectedBps)}</span>
+                      <span className={s.feeProt} title="Protected fee"><Icon name="shieldCheck" size={13} /> {fmtBps(fees.protectedBps)}</span>
                       <span className={s.dimSlash}> / </span>
-                      <span>{fmtBps(fees.publicBps, 0)}</span>
+                      <span>{fmtBps(fees.publicBps)}</span>
                     </td>
                     <td className={s.numCol}>
                       {myBps > 0 ? (

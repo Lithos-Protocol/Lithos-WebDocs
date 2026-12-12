@@ -20,7 +20,8 @@ const VIA_LABEL = {
   PROTECTED: 'Protected',
   PUBLIC_ORDER: 'Public',
   DIRECT: 'Direct',
-  STREAM: 'TWAP',
+  STREAM: 'TWAP / Limit',
+  LIMIT: 'Limit',
   CHAIN: 'Routed',
   COW: 'CoW',
   ARB: 'Arb',
@@ -179,7 +180,8 @@ export default function ActivityDropdown({ pool, st, defaultOpen = false, label 
                   const d = describeRow(ev, pool, st.tokens);
                   const isOwn = ownTxIds.has(ev.txId) || (ev.orderBoxId && ownOrderIds.has(ev.orderBoxId));
                   const isMempool = ev.status === 'MEMPOOL';
-                  const isProtVia = ev.via === 'PROTECTED' || ev.via === 'STREAM' || ev.via === 'CHAIN' || ev.via === 'COW';
+                  const isProtVia =
+                    ev.via === 'PROTECTED' || ev.via === 'STREAM' || ev.via === 'LIMIT' || ev.via === 'CHAIN' || ev.via === 'COW';
                   return (
                     <li
                       key={`${ev.txId || 'ev'}-${i}`}
@@ -192,7 +194,7 @@ export default function ActivityDropdown({ pool, st, defaultOpen = false, label 
                         <span className={`${s.actKind} ${s[`ak_${ev.type}`] || ''}`}>
                           {KIND_LABEL[ev.type] ?? ev.type}
                         </span>
-                        {ev.via && (
+                        {ev.via && ev.via !== 'UNKNOWN' && (
                           <span className={`${s.actVia} ${isProtVia ? s.actViaProt : ''}`}>
                             {VIA_LABEL[ev.via] ?? ev.via}
                           </span>

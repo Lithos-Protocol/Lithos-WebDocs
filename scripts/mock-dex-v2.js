@@ -508,6 +508,7 @@ function createInitialState() {
     pendingMints: [],
     orders: [], // orders, streams, chains
     auctions,
+    sigma: sigmaFixtures(height),
     activityByPool,
     priceAdjustByPool: {},
   };
@@ -1272,10 +1273,110 @@ function resolveFeeTier(body, isProtected) {
 
 /* ---------- Route dispatcher ---------- */
 
+// SigmaFi's auction subset for the V2 preview. No lending book or oracle simulation.
+function sigmaFixtures(h) {
+  const item = (tokenId, amount) => ({ tokenId, amount: String(toRaw(amount, tokenId)) });
+  const lot = (market, items, opening, floor, age) => ({
+    market, items, opening, floor, nanoErg: market === 'ERG' ? '3000000' : '2002000000',
+    boxId: detHex('sale-' + market), start: h - age, end: h - age + 720, expiry: h - age + 2880,
+    refundFeeNanoErg: '2000000', valid: true,
+  });
+  const vault = (market, items, repayment, excess) => ({
+    market, items, repayment, boxId: detHex('vault-' + market), bondId: detHex('bond-' + market),
+    type: excess ? 'selective' : 'dutch', state: excess ? 4 : 1, auctionStart: h - (excess ? 225 : 456),
+    openingBps: 11000, floorBps: 7500, currencyHeld: '0', length: 1440, expiry: 2160,
+  });
+  return {
+    lots: [
+      lot('ERG', [item(IDS.LIT, 4500), item(IDS.SIGUSD, 7)], '24000000000', '12000000000', 290),
+      lot('SigUSD', [item(IDS.RSBTC, 0.0002)], '2800', '1800', 510),
+      { ...lot('ERG', [item(IDS.PAI, 1200)], '12500000000', '8000000000', 780), boxId: detHex('my-sale'), mine: true },
+    ],
+    vaults: [
+      vault('ERG', [item(IDS.SIGUSD, 60)], '50000000000', false),
+      vault('SigUSD', [item(IDS.RSN, 120), item(IDS.LIT, 640)], '700', true),
+    ],
+  };
+}
+
+async function sigmaAuctionRoute(req, path) {
+  const h = state.height;
+  const at = { height: h };
+  const { lots, vaults } = state.sigma;
+  const lerp = (a, b, start, length) => BigInt(a) - (BigInt(a) - BigInt(b)) * BigInt(Math.min(length, Math.max(0, h - start))) / BigInt(length);
+  const sale = (l) => ({
+    ...l, mine: !!l.mine && !!req.headers.api_key,
+    priceNow: String(lerp(l.opening, l.floor, l.start, l.end - l.start)),
+    phase: h + 1 >= l.expiry ? 'expired' : h < l.start ? 'before' : h < l.end ? 'falling' : 'floor',
+  });
+  const liquidation = (v) => {
+    const excess = v.state === 4;
+    const bps = Number(lerp(v.openingBps, excess ? 0 : v.floorBps, v.auctionStart, v.length));
+    const price = String(BigInt(v.repayment) * BigInt(bps) / 10000n);
+    const done = excess ? h + 1 >= v.auctionStart + v.length : h >= v.auctionStart + v.expiry;
+    return { ...v, quote: excess ? { priceRaw: price, done } : { payRaw: price, bps, done } };
+  };
+  if (path === '/sigmafi/zc/info') return [200, { at, deployed: true, defaults: {}, oracle: { refreshPending: false } }];
+  if (path === '/sigmafi/zc/auctions') return [200, { at, lots: lots.map(sale), vaults: vaults.map(liquidation) }];
+  const body = await readJsonBody(req);
+  if (path === '/sigmafi/zc/assets') return [200, { tokens: Object.fromEntries(body.tokenIds.map(id => [id, TOKEN_META[id] || {}])) }];
+  const match = /^\/sigmafi\/zc\/(lots|vaults|boxes)(?:\/([a-f0-9]{64})\/(buy|cancel))?(\/check)?$/.exec(path);
+  if (!match || req.method !== 'POST') throw httpErr(404, 'Unknown mock SigmaFi route');
+  const [, kind, id, op, check] = match;
+  if (!check || op === 'cancel') checkAuth(req);
+  const rows = kind === 'vaults' ? vaults : lots;
+  const index = rows.findIndex((a) => a.boxId === id);
+  const a = rows[index];
+  const quote = { at, fees: [{ name: 'miner', nanoErg: String(MIN_FEE), kind: 'spent' }], warnings: [], refusals: [],
+    paysTokens: [], receivesTokens: [], terms: {} };
+  let erg = MIN_FEE;
+  let post;
+  if (!id) {
+    if (!(body.end > body.start && body.expiry >= body.end && body.expiry > h + 1)) throw httpErr(400, 'Invalid schedule');
+    const amount = BigInt(body.nanoErg || 0);
+    const box = (amount > MIN_FEE ? amount : MIN_FEE) + BigInt(body.refundFeeNanoErg);
+    post = { ...body, boxId: nextHex('sale'), mine: true, valid: true, nanoErg: String(box) };
+    quote.creates = [{ nanoErg: post.nanoErg }];
+    quote.paysTokens = body.items;
+    erg += box;
+    if (body.market === 'SigUSD') quote.warnings.push('The buyer receives the refund fee with the ERG in this lot.');
+  } else if (!a) throw httpErr(409, 'This auction is no longer available');
+  else if (op === 'cancel') {
+    if (!a.mine) throw httpErr(403, 'Only the seller can cancel');
+    quote.receivesTokens = a.items;
+    erg -= BigInt(a.nanoErg);
+  } else {
+    const v = kind === 'vaults' ? liquidation(a).quote : null;
+    if (v ? v.done : sale(a).phase === 'expired') throw httpErr(409, 'Auction closed');
+    const price = v ? v.payRaw ?? v.priceRaw : sale(a).priceNow;
+    quote.terms = v ? { pays: price } : { price, items: a.items, nanoErg: a.market === 'ERG' ? '0' : a.nanoErg };
+    quote.receivesTokens = a.items;
+    if (a.market === 'ERG') erg += BigInt(price);
+    else {
+      quote.paysTokens = [{ tokenId: IDS.SIGUSD, amount: price }];
+      if (!v) erg -= BigInt(a.nanoErg);
+    }
+  }
+  quote.paysNanoErgs = String(erg > 0n ? erg : 0n);
+  quote.receivesNanoErgs = String(erg < 0n ? -erg : 0n);
+  if (check) return [200, quote];
+  const cost = id && a.market === 'SigUSD' ? quote.paysTokens[0]?.amount || '0' : quote.paysNanoErgs;
+  if (body.limits?.maxPay != null && BigInt(cost) > BigInt(body.limits.maxPay)) throw httpErr(409, 'Quote changed');
+  if (erg > state.wallet.nanoErgs || quote.paysTokens.some(t => walletBalance(t.tokenId) < BigInt(t.amount))) throw httpErr(422, 'Insufficient balance');
+  if (erg > 0n) debitWallet('ERG', erg);
+  else creditWallet('ERG', -erg);
+  quote.paysTokens.forEach(t => debitWallet(t.tokenId, t.amount));
+  quote.receivesTokens.forEach(t => creditWallet(t.tokenId, t.amount));
+  if (post) lots.unshift(post);
+  else rows.splice(index, 1);
+  return [200, { txId: nextHex('sigma'), outcome: 'accepted' }];
+}
+
 async function handle(req, url) {
   const method = req.method;
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const q = url.searchParams;
+  if (path.startsWith('/sigmafi/zc/')) return sigmaAuctionRoute(req, path);
 
   // Test helpers
   if (method === 'POST' && path === '/__mock/mine') {

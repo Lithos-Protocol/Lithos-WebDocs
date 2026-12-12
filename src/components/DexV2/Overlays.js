@@ -76,11 +76,12 @@ export function TokenModal({ side, current, other, st, onPick, onClose }) {
   };
 
   return (
-    <Modal title={side === 'in' ? 'You pay with' : 'You receive'} eyebrow="Select a token" onClose={onClose}>
+    <Modal title="Select a token" eyebrow={side === 'in' ? 'You pay' : 'You receive'} icon="tokens" onClose={onClose}>
       <label className={s.search}>
         <Icon name="search" size={15} />
         <input
-          placeholder="Search name, ticker or paste a token id"
+          placeholder="Name, ticker or token ID"
+          aria-label="Search tokens"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -90,7 +91,7 @@ export function TokenModal({ side, current, other, st, onPick, onClose }) {
         />
       </label>
 
-      {common.length > 0 && (
+      {!q.trim() && common.length > 0 && (
         <div className={s.common}>
           {common.map((t) => (
             <button
@@ -109,8 +110,8 @@ export function TokenModal({ side, current, other, st, onPick, onClose }) {
       {confirmUnverified && (
         <div className={s.unverifiedGate}>
           <Callout tone="warn" icon="alert">
-            <strong>{confirmUnverified.ticker} is unverified.</strong> Anyone can mint a token with any name on Ergo.
-            Verify its token ID ({shortId(confirmUnverified.tokenId, 10, 8)}) before trading.
+            <strong>{confirmUnverified.ticker} is unverified.</strong> Names can be copied. Check the full token ID before trading.
+            <span className={s.verifyId}>{confirmUnverified.tokenId}</span>
           </Callout>
           <div className={s.gateActions}>
             <button type="button" className={s.ghostSm} onClick={() => setConfirmUnverified(null)}>
@@ -123,6 +124,10 @@ export function TokenModal({ side, current, other, st, onPick, onClose }) {
         </div>
       )}
 
+      <div className={s.tokenColumns}>
+        <span>Token</span>
+        {st.wallet && <span>Balance</span>}
+      </div>
       <ul className={s.tokenList}>
         {list.map((t, i) => {
           const routed =
@@ -170,7 +175,7 @@ export function TokenModal({ side, current, other, st, onPick, onClose }) {
 
 /**
  * Frozen confirmation sheet for Swap (Protected, Public order, Direct public swap,
- * implicit multi-hop / split) and TWAP streams. Auto-refresh never moves a quote you are confirming.
+ * implicit multi-hop / split), Limit orders and TWAP streams. Auto-refresh never moves a quote you are confirming.
  */
 export function ReviewModal({
   tradeKind,
@@ -182,6 +187,7 @@ export function ReviewModal({
   mode,
   settings,
   twap,
+  limitCfg,
   st,
   placing,
   error,
@@ -192,45 +198,54 @@ export function ReviewModal({
   const tokOut = st.tokens[tout] ?? { tokenId: tout, ticker: shortId(tout), decimals: 0, erg: 0 };
   const litDec = decimalsOf(st.tokens[st.litTokenId]) || 9;
   const isTwap = tradeKind === 'twap';
-  const prot = isTwap || mode === 'protected';
-  const isDirect = !isTwap && mode === 'public' && settings.direct;
+  const isLimit = tradeKind === 'limit';
+  const prot = isTwap || isLimit || mode === 'protected';
+  const isDirect = !isTwap && !isLimit && mode === 'public' && settings.direct;
+  const allowFallback = !isTwap && !isLimit && prot && quote.routeKind === 'direct' && settings.fallback > 0;
 
   const amtInNum = toNum(amountRaw, decimalsOf(tokIn));
-  const amtOutNum = toNum(quote.amountOutRaw, decimalsOf(tokOut));
+  const shownOutRaw = isLimit ? minOutRaw : quote.amountOutRaw;
+  const amtOutNum = toNum(shownOutRaw, decimalsOf(tokOut));
   const rate = amtInNum > 0 ? amtOutNum / amtInNum : 0;
 
-  const eyebrow = isTwap
-    ? `TWAP stream · ${twap.chunks} chunks`
-    : prot
-      ? 'Protected order'
-      : isDirect
-        ? 'Direct public swap'
-        : 'Public order';
+  const eyebrow = isLimit
+    ? `Limit order · up to ${quote.maxFills} ${quote.maxFills === 1 ? 'fill' : 'fills'}`
+    : isTwap
+      ? `TWAP stream · ${twap.chunks} chunks`
+      : prot
+        ? 'Protected order'
+        : isDirect
+          ? 'Direct public swap'
+          : 'Public order';
 
   const ctaLabel = placing
     ? 'Signing & sending…'
-    : isTwap
-      ? `Place TWAP (${twap.chunks} chunks)`
-      : prot
-        ? 'Place protected order'
-        : isDirect
-          ? 'Execute direct swap'
-          : 'Place public order';
+    : isLimit
+      ? 'Place limit order'
+      : isTwap
+        ? `Place TWAP (${twap.chunks} chunks)`
+        : prot
+          ? 'Place protected order'
+          : isDirect
+            ? 'Execute direct swap'
+            : 'Place public order';
 
   return (
     <Modal
-      title={isTwap ? 'Review TWAP stream' : 'Review swap'}
+      title={isLimit ? 'Review limit order' : isTwap ? 'Review TWAP stream' : 'Review swap'}
       eyebrow={eyebrow}
+      icon={prot ? 'shieldCheck' : 'bolt'}
+      protectedOrder={prot}
       onClose={onClose}
       foot={
-        <button type="button" className={`${s.cta} ${s.ctaModal}`} onClick={onConfirm} disabled={placing} data-autofocus>
+        <button type="button" className={`${s.cta} ${s.ctaModal}`} onClick={onConfirm} disabled={placing}>
           <span>{ctaLabel}</span>
         </button>
       }
     >
       <div className={s.reviewAmounts}>
         <div>
-          <small>{isTwap ? 'Total you sell' : 'You pay'}</small>
+          <small>{isTwap || isLimit ? 'Total you sell' : 'You pay'}</small>
           <strong>
             {fmtRaw(amountRaw, decimalsOf(tokIn))} <span>{tokIn.ticker}</span>
           </strong>
@@ -241,37 +256,52 @@ export function ReviewModal({
           <Icon name="arrowDown" size={15} stroke={2} />
         </div>
         <div className={s.reviewOut}>
-          <small>{isTwap ? 'Estimated total received' : 'You receive'}</small>
+          <small>
+            {isLimit ? 'Minimum at your limit' : isTwap ? 'Estimated total' : 'You receive (estimate)'}
+          </small>
           <strong>
-            {fmtRaw(quote.amountOutRaw, decimalsOf(tokOut))} <span>{tokOut.ticker}</span>
+            {fmtRaw(shownOutRaw, decimalsOf(tokOut))} <span>{tokOut.ticker}</span>
           </strong>
           <em>{(tout !== 'ERG' && fmtErgValue(amtOutNum * (tokOut.erg || 0))) || '\u00A0'}</em>
           <TokenIcon id={tout} ticker={tokOut.ticker} size={36} />
         </div>
       </div>
 
+      {isLimit && quote.fillsNow && (
+        <Callout tone="warn" icon="alert">
+          <strong>Crosses the current market.</strong> Today&apos;s reserves already quote{' '}
+          <strong>
+            ~{fmtRaw(quote.estimatedOutRaw, decimalsOf(tokOut))} {tokOut.ticker}
+          </strong>
+          , so this limit order may fill in the next Lithos block at the clearing price or better.
+        </Callout>
+      )}
+
       {isDirect ? (
         <Callout tone="warn" icon="alert">
-          <strong>Direct swap contention risk.</strong> This transaction spends the pool box directly right now. If
-          another trade or a Lithos block moves the pool first, it will fail to fill (no-fill) and need retrying.
+          <strong>Direct swap.</strong> If another trade or a Lithos block updates the pool first, your swap will fail and you’ll need to retry.
         </Callout>
       ) : (
         <div className={`${s.reviewMode} ${prot ? s.reviewProt : ''}`}>
-          <Icon name={isTwap ? 'repeat' : prot ? 'shieldCheck' : 'bolt'} size={18} />
+          <Icon name={isLimit ? 'target' : isTwap ? 'stream' : prot ? 'cube' : 'clock'} size={18} />
           <span>
             <strong>
-              {isTwap
-                ? `TWAP · ${twap.chunks} protected chunks`
-                : prot
-                  ? 'Protected · next Lithos block'
-                  : 'Public · next normal block'}
+              {isLimit
+                ? `Limit · ${quote.maxFills === 1 ? 'all-or-nothing fill' : `up to ${quote.maxFills} partial fills`}`
+                : isTwap
+                  ? `TWAP · ${twap.chunks} protected chunks`
+                  : prot
+                    ? 'Lithos block'
+                    : 'Public execution'}
             </strong>
             <small>
-              {isTwap
-                ? `Sells ${fmtRaw(quote.chunkInRaw, decimalsOf(tokIn))} ${tokIn.ticker} per chunk across Lithos blocks (at least ${twap.minInterval} block${twap.minInterval === 1 ? '' : 's'} apart). Cancel any time to reclaim unfilled funds.`
-                : prot
-                  ? 'Fills at one shared price with every other order on the pair. Cancel any time before it fills.'
-                  : 'An executor fills it in the next normal block. Cancel any time before it fills.'}
+              {isLimit
+                ? 'Fills at your limit or better in Lithos blocks. The last fill can take a smaller remainder. You can cancel at any time.'
+                : isTwap
+                  ? 'Each chunk trades in a Lithos block. Cancel to reclaim unfilled funds.'
+                  : prot
+                    ? 'Orders on this pair share a clearing price in a Lithos block. Cancel before your order fills.'
+                    : 'An executor can fill your order from the next block. Cancel before it fills.'}
             </small>
           </span>
         </div>
@@ -285,31 +315,61 @@ export function ReviewModal({
 
       <dl className={s.rows}>
         <div>
-          <dt>Rate</dt>
+          <dt>{isLimit ? 'Limit price' : 'Rate'}</dt>
           <dd>
             1 {tokIn.ticker} = {fmtPrice(rate)} {tokOut.ticker}
           </dd>
         </div>
-        <div>
-          <dt>{isTwap ? 'Minimum per chunk' : 'Minimum received'}</dt>
-          <dd>
-            {isTwap
-              ? `${fmtRaw(quote.chunkMinOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`
-              : `${fmtRaw(minOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`}{' '}
-            <small>({fmtPct(settings.slippage, 1)} slippage)</small>
-          </dd>
-        </div>
+        {isLimit && quote.estimatedOutRaw != null && (
+          <div>
+            <dt>Current market estimate</dt>
+            <dd>
+              ~{fmtRaw(quote.estimatedOutRaw, decimalsOf(tokOut))} {tokOut.ticker}
+            </dd>
+          </div>
+        )}
+        {!isLimit && (
+          <div>
+            <dt>{isTwap ? 'Minimum per chunk' : 'Minimum received'}</dt>
+            <dd>
+              {isTwap
+                ? `${fmtRaw(quote.chunkMinOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`
+                : `${fmtRaw(minOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`}{' '}
+              <small>({fmtPct(settings.slippage, 1)} slippage)</small>
+            </dd>
+          </div>
+        )}
+        {isLimit && (
+          <div>
+            <dt>Minimum fill</dt>
+            <dd>
+              {fmtRaw(quote.minFillRaw, decimalsOf(tokIn))} {tokIn.ticker}{' '}
+              <small>
+                ({quote.maxFills === 1 ? 'single fill' : `up to ${quote.maxFills} fills`})
+              </small>
+            </dd>
+          </div>
+        )}
+        {isLimit && (
+          <div>
+            <dt>Min interval</dt>
+            <dd>
+              {quote.minInterval} {quote.minInterval === 1 ? 'block' : 'blocks'} between fills
+            </dd>
+          </div>
+        )}
         {isTwap && (
           <div>
             <dt>Schedule</dt>
             <dd>
-              {twap.chunks} × {fmtRaw(quote.chunkInRaw, decimalsOf(tokIn))} {tokIn.ticker} · every {twap.minInterval}{' '}
+              {twap.chunks} × {fmtRaw(quote.chunkInRaw, decimalsOf(tokIn))} {tokIn.ticker} · at least {twap.minInterval}{' '}
               {twap.minInterval === 1 ? 'block' : 'blocks'}
+              {' '}apart
             </dd>
           </div>
         )}
         <div>
-          <dt>Route</dt>
+          <dt>{isLimit ? 'Venues' : 'Route'}</dt>
           <dd>{quote.routeSummary}</dd>
         </div>
         {quote.effectiveFeeBps != null && (
@@ -319,26 +379,57 @@ export function ReviewModal({
           </div>
         )}
         <div>
-          <dt>{isTwap ? 'Lithos fee (per chunk)' : prot ? 'Lithos fee' : isDirect ? 'Network fee' : 'Executor fee'}</dt>
+          <dt>
+            {isLimit
+              ? 'Lithos fee (per fill)'
+              : isTwap
+                ? 'Lithos fee (per chunk)'
+                : prot
+                  ? 'Lithos fee'
+                  : isDirect
+                    ? 'Network fee'
+                    : 'Executor fee'}
+          </dt>
           <dd>
-            {isDirect
-              ? '~0.001 ERG'
-              : execText(quote.execErgNano, quote.execLitRaw, litDec)}
+            {isDirect ? '~0.001 ERG' : execText(quote.execErgNano, quote.execLitRaw, litDec)}
             {isTwap && <small> · × {twap.chunks}</small>}
+            {isLimit && <small> · × {quote.maxFills} max</small>}
           </dd>
         </div>
+        {isLimit && quote.limitValueNano != null && (
+          <div>
+            <dt>Total ERG locked</dt>
+            <dd>{fmtNanoErg(quote.limitValueNano, 4)} ERG</dd>
+          </div>
+        )}
         {isTwap && quote.streamValueNano != null && (
           <div>
             <dt>Total ERG locked</dt>
             <dd>{fmtNanoErg(quote.streamValueNano, 4)} ERG</dd>
           </div>
         )}
+        {!isDirect && !isTwap && !isLimit && quote.fundedFeeTiers > 1 && (
+          <div>
+            <dt>Upfront fee deposit</dt>
+            <dd>
+              {quote.fundedFeeTiers} tiers <small>(unused refund on 1-block fill)</small>
+            </dd>
+          </div>
+        )}
+        {allowFallback && (
+          <div>
+            <dt>Public fills allowed after</dt>
+            <dd>{blocksToTime(settings.fallback)} · {fmtNanoErg(quote.publicFallbackFeeNano)} ERG fee</dd>
+          </div>
+        )}
         {!isDirect && (
           <div>
             <dt>Expires</dt>
             <dd>
-              {isTwap && quote.expiryHeight
-                ? `Block #${quote.expiryHeight.toLocaleString('en-US')}`
+              {(isTwap || isLimit) && quote.expiryHeight
+                ? `Block #${quote.expiryHeight.toLocaleString('en-US')} (${blocksToTime(
+                    Math.max(0, quote.expiryHeight - (st.height || 0)),
+                  )})`
                 : blocksToTime(settings.expiry)}
             </dd>
           </div>
@@ -349,7 +440,9 @@ export function ReviewModal({
         <Icon name="info" size={13} />
         {isDirect
           ? 'Your client signs and broadcasts immediately against the quoted pool box.'
-          : 'Your client signs and broadcasts locally. Unused ERG margin returns with the fill.'}
+          : isLimit
+            ? 'Your client signs and broadcasts locally. Unused fill fees and ERG margin refund automatically when the order completes.'
+            : 'Your client signs and broadcasts locally. Unused ERG margin returns with the fill.'}
       </p>
     </Modal>
   );
@@ -396,7 +489,7 @@ export function ClientSettingsModal({ st, onClose }) {
   return (
     <Modal
       title="Lithos Client settings"
-      eyebrow="Connection & signing"
+      icon="wallet"
       onClose={onClose}
       foot={
         <div className={s.modalFootRow}>
@@ -411,7 +504,7 @@ export function ClientSettingsModal({ st, onClose }) {
     >
       <div className={s.formField}>
         <div className={s.formLabelRow}>
-          <label htmlFor="dx-base-url">Client API base URL</label>
+          <label htmlFor="dx-base-url">Client URL</label>
           <button
             type="button"
             className={s.quiet}
@@ -432,7 +525,7 @@ export function ClientSettingsModal({ st, onClose }) {
           spellCheck={false}
         />
         <small className={s.fieldHint}>
-          Shared with Wallet, V1 DEX and SigmaFi. Leave blank for the origin serving this page.
+          Shared with Wallet, V1 and SigmaFi. Leave blank to use this site.
         </small>
       </div>
 
@@ -454,13 +547,13 @@ export function ClientSettingsModal({ st, onClose }) {
           spellCheck={false}
           data-autofocus
         />
-        <small className={s.fieldHint}>Required for balances, orders, positions and signing. Public quotes work without it.</small>
+        <small className={s.fieldHint}>Needed for balances, orders, positions and signing. Quotes are public.</small>
       </div>
 
       <label className={s.switchRow}>
         <span>
-          Remember API key in this browser
-          <small>Off keeps the key in memory for this tab only.</small>
+          Save key in this browser
+          <small>When off, the key stays in this tab only.</small>
         </span>
         <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
         <i aria-hidden="true" />
@@ -480,7 +573,7 @@ export function ClientSettingsModal({ st, onClose }) {
           value={refreshSecs}
           onChange={(e) => setRefreshSecs(Math.max(0, Math.min(3600, Number(e.target.value) || 0)))}
         />
-        <small className={s.fieldHint}>Refreshes pools, balances, orders and auctions. Open quotes never auto-refresh.</small>
+        <small className={s.fieldHint}>Quotes stay fixed during review.</small>
       </div>
 
       {probe?.state === 'ok' && (

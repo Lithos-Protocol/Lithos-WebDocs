@@ -59,6 +59,21 @@ const LIMIT_OFFSETS = [
 
 const isDefault = (cfg) => Object.keys(DEFAULTS).every((k) => cfg[k] === DEFAULTS[k]);
 
+// A direct-only plan is a regular protected order. Its venues are price references, not swap legs.
+function directOnlyQuote(plan, tokenIn, tokenOut, amountIn) {
+  const direct = plan?.direct;
+  if (plan?.mode !== 'direct-only' || !direct || plan.tokenIn !== tokenIn || plan.tokenOut !== tokenOut ||
+      plan.amountIn !== String(amountIn) || direct.amountIn !== plan.amountIn ||
+      direct.expectedOut !== plan.totalExpectedOut || big(direct.expectedOut) <= 0n ||
+      !Array.isArray(direct.venues) || !direct.venues.length) return null;
+  return {
+    amountOut: direct.expectedOut,
+    venues: direct.venues,
+    lithosExecFeeErg: plan.lithosExecFeeErg,
+    lithosExecFeeLit: plan.lithosExecFeeLit,
+  };
+}
+
 function poolLabel(poolId, pools, tokens, legKind, v1HubPoolId) {
   if (legKind === 'v1-hub' || (v1HubPoolId && poolId === v1HubPoolId)) return 'V1 ERG/LIT hub';
   if (legKind === 'mew') return `Mew · ${shortId(poolId, 5, 4)}`;
@@ -956,8 +971,9 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
         }
 
         // Normalize Protected quote: seamlessly pick direct order vs implicit chained / split route!
-        const dirProt = dirProtRes.status === 'fulfilled' ? dirProtRes.value : null;
         const chainPlan = chainRes.status === 'fulfilled' ? chainRes.value : null;
+        const dirProt = (dirProtRes.status === 'fulfilled' ? dirProtRes.value : null)
+          ?? directOnlyQuote(chainPlan, tin, tout, debRaw);
 
         let prot = null;
         const chainOut = big(chainPlan?.totalExpectedOut ?? 0);
@@ -1027,7 +1043,7 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
         } else if (dirProt) {
           const legs = dirProt.legs || [];
           const routeSummary =
-            legs.length === 1
+            !legs.length ? 'Direct' : legs.length === 1
               ? poolLabel(legs[0].poolId, st.pools, st.tokens, legs[0].kind, st.v1HubPoolId)
               : `Direct (${legs.length} pools)`;
           prot = {
@@ -1035,7 +1051,7 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
             tokenOut: tout,
             amountInRaw: debRaw,
             amountOutRaw: big(dirProt.amountOut),
-            priceImpactBps: dirProt.priceImpactBps ?? 0,
+            priceImpactBps: dirProt.priceImpactBps ?? null,
             effectiveFeeBps: dirProt.effectiveFeeBps ?? refFees.prot,
             poolFeeAmountIn: big(dirProt.poolFeeAmountIn ?? (debRaw * BigInt(refFees.prot)) / 10000n),
             execErgNano: big(dirProt.lithosExecFeeErg ?? st.params.minLithosFeeErg),

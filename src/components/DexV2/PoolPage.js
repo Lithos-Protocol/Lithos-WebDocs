@@ -6,6 +6,7 @@ import Shell, { V2_ROOT } from './Shell';
 import PriceChart from './PriceChart';
 import ActivityDropdown from './ActivityDropdown';
 import CLMintCard from './CLMintCard';
+import { EdgeAlert, RiskRows, edgeOf } from './risk';
 import { ConfigureCLModal, ExitCLModal, RedeemProvisionModal } from './PositionModals';
 import * as api from './api';
 import { dx } from './store';
@@ -25,9 +26,11 @@ import {
   parseRaw,
   poolApr,
   poolFees,
+  routingLpMaxBps,
   shortId,
   toNum,
 } from './math';
+import { VolatilityLine } from './presets';
 import s from './dexv2.module.css';
 
 const SCALE_PRESETS = [25, 50, 75, 125, 150, 200];
@@ -468,10 +471,11 @@ function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp
     <div className={s.liqStack}>
       {err && <Callout tone="bad" icon="alert">{err}</Callout>}
 
+      <EdgeAlert pos={pos} onConfigure={onConfigure} />
       <dl className={s.rows}>
         <div>
           <dt>Status</dt>
-          <dd className={pos.inRange ? s.good : s.warn}>{pos.inRange ? 'In range' : 'Out of range'}</dd>
+          <dd className={edgeOf(pos).tone === 'good' ? s.good : s.warn}>{edgeOf(pos).label}</dd>
         </div>
         {poolAprVal != null && (
           <div>
@@ -497,6 +501,7 @@ function ManageCLPanel({ pos, poolAprVal, tokX, tokY, decX, decY, st, busy, onOp
             {fmtRaw(pos.pendingX, decX)} {tokX.ticker} · {fmtRaw(pos.pendingY, decY)} {tokY.ticker}
           </dd>
         </div>
+        <RiskRows pos={pos} st={st} />
       </dl>
 
       <div className={s.resizePanel}>
@@ -961,6 +966,18 @@ function PoolDetailView({ st }) {
                     <dt>Fees earned</dt>
                     <dd>
                       {fmtBps(fees.protectedBps)} protected · {fmtBps(fees.publicBps)} public
+                    </dd>
+                  </div>
+                  <div>
+                    <dt title="Trades routed through several pools pay a routing fee on their output; V2 pools on the route share it">
+                      Routed trades
+                    </dt>
+                    <dd>up to {fmtBps(routingLpMaxBps(st.params))} of their output</dd>
+                  </div>
+                  <div>
+                    <dt>Price</dt>
+                    <dd>
+                      <VolatilityLine vol={{ bps7d: pool.volatility7dBps ?? null, bps24h: pool.volatility24hBps ?? null }} />
                     </dd>
                   </div>
                   {depEst && (

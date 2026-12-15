@@ -5,6 +5,7 @@ import * as api from './api';
 import { dx } from './store';
 import { TokenModal } from './Overlays';
 import { Callout, Icon, PairIcons, Tag, TokenIcon } from './ui';
+import { Guardrails, PresetPicker, defaultPreset, guardrails, presetFeeStrings } from './presets';
 import { MIN_FEE_NANO, MIN_RENT_NANO, big, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, parseRaw, shortId, toNum } from './math';
 import s from './dexv2.module.css';
 
@@ -40,6 +41,26 @@ function CreatePoolView({ st }) {
   const [protPaidPct, setProtPaidPct] = useState('0.15');
   const [pubPaidPct, setPubPaidPct] = useState('0.20');
   const [rentStr, setRentStr] = useState('0.01');
+  const frPresets = st.presets?.fullRange || [];
+  const [feePreset, setFeePreset] = useState(null);
+  const presetsApplied = useRef(false);
+
+  const applyFeePreset = (p) => {
+    const f = presetFeeStrings(p);
+    setFeePreset(p.id);
+    setPubPct(f.pub);
+    setProtPct(f.prot);
+    setPubPaidPct(f.pubPaid);
+    setProtPaidPct(f.protPaid);
+  };
+
+  // The default preset once the client's presets arrive
+  useEffect(() => {
+    if (presetsApplied.current || !frPresets.length) return;
+    presetsApplied.current = true;
+    const d = defaultPreset(frPresets);
+    if (d) applyFeePreset(d);
+  }, [frPresets.length]);
 
   const [checkQuote, setCheckQuote] = useState(null);
   const [checkErr, setCheckErr] = useState(null);
@@ -162,6 +183,21 @@ function CreatePoolView({ st }) {
   };
 
   const initialPrice = rawX > 0n && rawY > 0n ? toNum(rawY, decY) / toNum(rawX, decX) : 0;
+  const coarse = !!checkQuote?.coarsePrecision;
+  const warnings = guardrails({
+    cl: false,
+    pubBps: Math.round((parseFloat(pubPct) || 0) * 100),
+    protBps: Math.round((parseFloat(protPct) || 0) * 100),
+    litPair: tokenX === st.litTokenId || tokenY === st.litTokenId,
+    rawPerErg: coarse ? Number(checkQuote.rawUnitsPerX) : null,
+    tickerY: tokY.ticker,
+  });
+  // The coarse-precision guardrail replaces the client's own wording of the same warning
+  const serverWarnings = (checkQuote?.warnings || []).filter((w) => !(coarse && w.startsWith('tokenY has fewer than')));
+  const edit = (set) => (e) => {
+    setFeePreset(null);
+    set(e.target.value);
+  };
 
   return (
     <div className={s.pageStack}>
@@ -334,24 +370,31 @@ function CreatePoolView({ st }) {
                 </p>
               )}
 
+              <PresetPicker kind="fullRange" presets={frPresets} value={feePreset} onPick={applyFeePreset} />
+
               <div className={s.twoCols}>
                 <div className={s.formField}>
                   <label className={s.popLabel}>Protected fee % (0–pub)</label>
-                  <input className={s.textIn} value={protPct} onChange={(e) => setProtPct(e.target.value)} />
+                  <input className={s.textIn} value={protPct} onChange={edit(setProtPct)} />
                 </div>
                 <div className={s.formField}>
                   <label className={s.popLabel}>Public fee % (0.10–5.00)</label>
-                  <input className={s.textIn} value={pubPct} onChange={(e) => setPubPct(e.target.value)} />
+                  <input className={s.textIn} value={pubPct} onChange={edit(setPubPct)} />
                 </div>
                 <div className={s.formField}>
                   <label className={s.popLabel}>Protected paid-out %</label>
-                  <input className={s.textIn} value={protPaidPct} onChange={(e) => setProtPaidPct(e.target.value)} />
+                  <input className={s.textIn} value={protPaidPct} onChange={edit(setProtPaidPct)} />
                 </div>
                 <div className={s.formField}>
                   <label className={s.popLabel}>Public paid-out %</label>
-                  <input className={s.textIn} value={pubPaidPct} onChange={(e) => setPubPaidPct(e.target.value)} />
+                  <input className={s.textIn} value={pubPaidPct} onChange={edit(setPubPaidPct)} />
                 </div>
               </div>
+
+              <Callout icon="lock">
+                <strong>These fees are fixed when the pool is created.</strong> A full-range pool can never change them.
+              </Callout>
+              <Guardrails items={warnings} />
 
               <div className={s.formField}>
                 <label htmlFor="cr-rent" className={s.popLabel}>
@@ -380,7 +423,7 @@ function CreatePoolView({ st }) {
               )}
 
               {checkErr && <Callout tone="bad" icon="alert">{checkErr}</Callout>}
-              {(checkQuote?.warnings || []).map((w, i) => (
+              {serverWarnings.map((w, i) => (
                 <Callout key={i} tone="warn" icon="alert">
                   {w}
                 </Callout>
@@ -422,6 +465,10 @@ function CreatePoolView({ st }) {
                   </dd>
                 </div>
                 <div>
+                  <dt>Strategy</dt>
+                  <dd>{frPresets.find((p) => p.id === feePreset)?.name || 'Custom'}</dd>
+                </div>
+                <div>
                   <dt>Fees (protected / public)</dt>
                   <dd>
                     {protPct}% ({protPaidPct}% paid out) / {pubPct}% ({pubPaidPct}% paid out)
@@ -441,11 +488,15 @@ function CreatePoolView({ st }) {
                 </div>
               </dl>
 
-              {(checkQuote?.warnings || []).map((w, i) => (
+              <Callout icon="lock">
+                <strong>Fees cannot change after creation.</strong> Check them before you continue.
+              </Callout>
+              {serverWarnings.map((w, i) => (
                 <Callout key={i} tone="warn" icon="alert">
                   {w}
                 </Callout>
               ))}
+              <Guardrails items={warnings} />
               {createErr && <Callout tone="bad" icon="alert">{createErr}</Callout>}
 
               <label className={s.checkRow}>
@@ -477,16 +528,24 @@ function CreatePoolView({ st }) {
         </section>
 
         <aside className={s.wizardAside}>
-          <h3>How V2 pool creation works</h3>
+          <h3>Full-range pools</h3>
           <p>
-            Every full-range pool is minted through one staged contract (`LD2_FullRangeCreate`) that proves its pool
-            NFT, vault NFT, provision supply and genesis reserves on chain.
+            One shared pool that is always in range. Anyone can add liquidity and earn fees without managing a price
+            range, which suits passive liquidity.
           </p>
           <ul className={s.asideNotes}>
-            <li>Your client pre-signs and verifies all 5 transactions before broadcasting stage 0.</li>
-            <li>The creator receives the first provision's owner NFT holding the initial liquidity.</li>
-            <li>Public fees must stay between 0.10% and 5.00%; protected fees at or below public fees.</li>
+            <li>Fees are set once, here. They can never change.</li>
+            <li>Your client signs and checks all 5 creation transactions before it sends the first.</li>
+            <li>You receive the first provision's owner NFT, which holds the starting liquidity.</li>
+            <li>Public fees stay between 0.10% and 5.00%; protected fees at or below public.</li>
           </ul>
+          <p>
+            For a managed range with fees you can change later, open a{' '}
+            <Link to={`${V2_ROOT}/positions/new`} className={s.inlineLink}>
+              CL position
+            </Link>
+            .
+          </p>
         </aside>
       </div>
 

@@ -1,0 +1,33 @@
+---
+id: ld-2-orderplacementresult
+title: "LD2OrderPlacementResult"
+description: "Result of placing a V2 order"
+sidebar_label: "LD2OrderPlacementResult"
+hide_title: true
+hide_table_of_contents: true
+schema: true
+sample: {"outcome":"accepted","txId":"string","reason":"string","orderBoxId":"string","lithosExecFeeErg":"string","lithosExecFeeLit":"string","venues":["string"]}
+custom_edit_url: null
+---
+
+import Schema from "@theme/Schema";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"LD2OrderPlacementResult"}
+>
+</Heading>
+
+
+
+Result of placing a V2 order
+
+<Schema
+  schema={{"description":"Result of placing a V2 order","type":"object","x-tags":"lithosdex","required":["outcome","txId","orderBoxId","lithosExecFeeErg","lithosExecFeeLit","venues"],"properties":{"outcome":{"type":"string","enum":["accepted","rejected","uncertain"],"description":"Node submission outcome; uncertain retains the known transaction ID and input ownership."},"txId":{"type":"string"},"reason":{"type":"string","description":"Why the node refused or could not confirm the submission."},"orderBoxId":{"type":"string"},"lithosExecFeeErg":{"type":"string","description":"Lithos execution fee in nanoERG the order pays."},"lithosExecFeeLit":{"type":"string","description":"Raw LIT fee the order pays, 0 for the ERG tier."},"venues":{"type":"array","items":{"type":"string"},"description":"Pool NFTs the order names."}},"title":"LD2OrderPlacementResult"}}
+  schemaType={"response"}
+>
+  
+</Schema>
+            

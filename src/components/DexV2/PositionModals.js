@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import * as api from './api';
 import { dx } from './store';
 import { Callout, Modal, Seg } from './ui';
+import { Guardrails, PresetPicker, guardrails, presetFeeStrings, suggestClPreset } from './presets';
 import {
   big,
   computeCLOffsetsForRange,
@@ -10,6 +11,11 @@ import {
   fmtPct,
   fmtPrice,
   fmtRaw,
+  pairVolatility,
+  presetDepth,
+  rangeDepth,
+  rangeForDepth,
+  rawUnitsPerErg,
   shortId,
 } from './math';
 import s from './dexv2.module.css';
@@ -525,6 +531,18 @@ export function ConfigureCLModal({ pos, st, onClose }) {
   const [protPct, setProtPct] = useState(String((10000 - Number(pos.policy?.[1] ?? 9955)) / 100));
   const [paidPct, setPaidPct] = useState(String(Number(pos.policy?.[2] ?? 15) / 100));
   const [preset, setPreset] = useState('current');
+  const clPresets = st?.presets?.cl || [];
+  // The preset whose fees the position already charges, if any
+  const [feePreset, setFeePreset] = useState(() => {
+    const pub = 10000 - Number(pos.policy?.[0] ?? 0);
+    const prot = 10000 - Number(pos.policy?.[1] ?? 0);
+    const paid = Number(pos.policy?.[2] ?? -1);
+    return (
+      clPresets.find((p) => p.publicFeeBps === pub && p.protectedFeeBps === prot && p.paidOutBps === paid)?.id ?? null
+    );
+  });
+  const vol = useMemo(() => pairVolatility(st?.pools, pos.tokenX, pos.tokenY), [st?.pools, pos.tokenX, pos.tokenY]);
+  const volBps = vol.bps7d ?? vol.bps24h;
   const [minStr, setMinStr] = useState(() => (pos.minPrice > 0 ? String(Number(pos.minPrice.toPrecision(5))) : ''));
   const [maxStr, setMaxStr] = useState(() => (pos.maxPrice > 0 ? String(Number(pos.maxPrice.toPrecision(5))) : ''));
   const [saving, setSaving] = useState(false);
@@ -548,6 +566,21 @@ export function ConfigureCLModal({ pos, st, onClose }) {
   const parsedMin = parseFloat(minStr) || 0;
   const parsedMax = parseFloat(maxStr) || 0;
 
+  // One click: the preset's fees, and its range around the current price
+  const applyFeePreset = (p) => {
+    const f = presetFeeStrings(p);
+    setFeePreset(p.id);
+    setPubPct(f.pub);
+    setProtPct(f.prot);
+    setPaidPct(f.paid);
+    const r = rangeForDepth(spotRef, presetDepth(p.offsetRange));
+    if (r) {
+      setPreset(null);
+      setMinStr(String(Number(r.min.toPrecision(5))));
+      setMaxStr(String(Number(r.max.toPrecision(5))));
+    }
+  };
+
   const solved = useMemo(() => {
     if (preset === 'current') {
       return {
@@ -567,6 +600,17 @@ export function ConfigureCLModal({ pos, st, onClose }) {
       decY,
     });
   }, [preset, pos, parsedMin, parsedMax, decX, decY]);
+
+  const warnings = guardrails({
+    cl: true,
+    depth: solved ? rangeDepth(solved.actualMin, solved.actualMax) : 0,
+    volBps,
+    pubBps: Math.round((parseFloat(pubPct) || 0) * 100),
+    protBps: Math.round((parseFloat(protPct) || 0) * 100),
+    litPair: pos.tokenX === st?.litTokenId || pos.tokenY === st?.litTokenId,
+    rawPerErg: rawUnitsPerErg(pos.tokenX, spotRef, decY),
+    tickerY: ty.ticker,
+  });
 
   const submit = async () => {
     if (!solved) return;
@@ -605,18 +649,50 @@ export function ConfigureCLModal({ pos, st, onClose }) {
       }
     >
       {err && <Callout tone="bad" icon="alert">{err}</Callout>}
+      <PresetPicker
+        kind="cl"
+        presets={clPresets}
+        value={feePreset}
+        onPick={applyFeePreset}
+        suggestedId={suggestClPreset(clPresets, volBps)}
+        vol={vol}
+      />
       <div className={s.threeCols}>
         <div className={s.formField}>
           <label htmlFor="cfg-prot" className={s.popLabel}>Protected %</label>
-          <input id="cfg-prot" className={s.textIn} value={protPct} onChange={(e) => setProtPct(e.target.value)} />
+          <input
+            id="cfg-prot"
+            className={s.textIn}
+            value={protPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setProtPct(e.target.value);
+            }}
+          />
         </div>
         <div className={s.formField}>
           <label htmlFor="cfg-pub" className={s.popLabel}>Public %</label>
-          <input id="cfg-pub" className={s.textIn} value={pubPct} onChange={(e) => setPubPct(e.target.value)} />
+          <input
+            id="cfg-pub"
+            className={s.textIn}
+            value={pubPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setPubPct(e.target.value);
+            }}
+          />
         </div>
         <div className={s.formField}>
           <label htmlFor="cfg-paid" className={s.popLabel}>Paid-out %</label>
-          <input id="cfg-paid" className={s.textIn} value={paidPct} onChange={(e) => setPaidPct(e.target.value)} />
+          <input
+            id="cfg-paid"
+            className={s.textIn}
+            value={paidPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setPaidPct(e.target.value);
+            }}
+          />
         </div>
       </div>
 
@@ -676,6 +752,7 @@ export function ConfigureCLModal({ pos, st, onClose }) {
           </div>
         </dl>
       )}
+      <Guardrails items={warnings} />
       <small className={s.fieldHint}>
         Updates virtual offsets and fees without moving your real reserves. Align the implied spot with the market so
         arbitrageurs don&apos;t immediately re-price it.

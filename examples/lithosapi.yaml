@@ -3047,6 +3047,1227 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
 
+  /dex/v2/orders:
+    get:
+      summary: List this wallet's V2 orders
+      description: >
+        This wallet's live orders, streams and chained orders, read from chain and mempool by the
+        recipient each names, newest first; then, with `status=all`, those this client placed since
+        it started and that have since filled, been cancelled or expired. A stream or chained order
+        is listed once, under the ID of its first box (`rootOrderId`); `orderId` is its live box.
+        Requires `lithosdex-v2.client.enabled`.
+      operationId: listLD2Orders
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, all]
+            default: all
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: >
+            `{executionHeight, orders}`. Each order carries `orderId`, `rootOrderId`, `orderKind`
+            (order, stream, limit, chain), `mode` (protected, public), `status` (pending, open,
+            filling, filled, cancelled, expired), its assets, raw amounts and fees, `placementTxId`,
+            `fillTxId` and `filledAmountOut` once known; a stream its chunk fields, a limit order
+            `amountLeft`, `minFill`, `minInterval` and `nextFillHeight`, a chain its `path`,
+            `currentHop`, `totalHops`, `exitFeeErg` and `companionOrderId`.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: An unknown `status`, or `limit` outside 1 to 200.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    post:
+      summary: Place a V2 order
+      description: >
+        Lock `amountIn` in a LithosDex V2 order naming the venues it may fill on. A protected order
+        fills only inside a Lithos block's settlement batch, at one price with the other orders on
+        its pair, and pays a Lithos execution fee in one of two tiers: ERG only (`feeTier: erg`,
+        0.022 ERG by default), or 0.010 ERG plus LIT (`feeTier: lit`) worth at least 0.010 ERG at
+        the listed ERG/LIT venues' midpoint. A LIT fee left unset is quoted at that midpoint with a
+        4% margin, so it still clears if LIT falls before the order settles. A normal order is
+        public from the current height and pays only `publicExecFeeErg`, 0.003 ERG by default.
+        With no `venues`, the order names every full-range pool on its pair, and on ERG/LIT the V1
+        pool while settlements list it. Requires `lithosdex-v2.client.enabled`.
+      operationId: placeLD2Order
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2OrderRequest'
+      responses:
+        '200':
+          description: The placement transaction, the order box and the fees it pays
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2OrderPlacementResult'
+        '400':
+          description: >
+            Malformed body, an unknown `feeTier`, a LIT fee on a normal order, a Lithos fee under its
+            tier's minimum, or an expiry not after the next block.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: >
+            Node or wallet unavailable, no live settlement singleton, or ERG/LIT venues holding under
+            100 ERG, too shallow to price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/orders/{orderId}/{operation}:
+    post:
+      summary: Cancel, expire or publicly fill a V2 order, stream or chain
+      description: >
+        `cancel` returns a live order's, stream's or chained order's ERG and tokens to this wallet.
+        `expire` returns an order, stream or chained order past its expiry height to its recipient.
+        A chained order that has filled a hop pays 0.022 ERG to the rollup to leave either way: on
+        expiry from its own ERG, on cancel from its own ERG, or from this wallet when it holds too little.
+        `fallback` fills an order past its public fallback height against one of its named V2 pools
+        outside a Lithos block, paying `publicExecFeeErg` to the executor and refunding any LIT fee;
+        streams and chained orders have no public fallback. No body.
+      operationId: finishLD2Order
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: orderId
+          required: true
+          description: Order box id
+          schema:
+            type: string
+        - in: path
+          name: operation
+          required: true
+          schema:
+            type: string
+            enum: [cancel, expire, fallback]
+      responses:
+        '200':
+          description: The transaction finishing the order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2TxResult'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: No live order with this id, an unknown operation, or no authenticated pool among its venues.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The order already has an unconfirmed spend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node or wallet unavailable. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/streams/check:
+    post:
+      summary: Plan a V2 stream
+      description: >
+        Plan a streamed order selling `amountIn` in equal chunks, without signing or broadcasting.
+        Each chunk fills inside a Lithos block's settlement batch, at one price with the orders on
+        its pair, and pays a full Lithos execution fee tier, as an order does. At most one chunk
+        fills per `minInterval` blocks, so a stream crosses many blocks' opposite flow at their
+        previous-block midpoints. A chunk that misses a Lithos block waits: a stream has no public
+        fallback. The estimate prices one chunk at today's reserves; later chunks meet the pools
+        after arbitrage has moved them back. Requires `lithosdex-v2.client.enabled`.
+      operationId: planLD2Stream
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2StreamRequest'
+      responses:
+        '200':
+          description: The stream's chunks, heights, fees and funding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2StreamPlan'
+        '400':
+          description: >
+            Malformed body, an amount under one raw unit per chunk, an unknown `feeTier`, a Lithos fee
+            under its tier's minimum, a start in the past, or an expiry not after the start.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable, or no live settlement singleton. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/streams:
+    post:
+      summary: Place a V2 stream
+      description: >
+        Fund the stream `/dex/v2/streams/check` plans, from this wallet. Each chunk's payout carries
+        the first stream box's ID in R4; the last chunk returns the stream's remaining ERG in a box
+        of its own. Cancel or expire it under `/dex/v2/orders/{orderId}/{operation}`. Requires
+        `lithosdex-v2.client.enabled`.
+      operationId: placeLD2Stream
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2StreamRequest'
+      responses:
+        '200':
+          description: The placement transaction and the stream box
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2StreamPlacementResult'
+        '400':
+          description: As for `/dex/v2/streams/check`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: >
+            Node or wallet unavailable, no live settlement singleton, or ERG/LIT venues too shallow to
+            price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/limits/check:
+    post:
+      summary: Plan a V2 limit order
+      description: >
+        Plan a limit order selling `amountIn` for at least `minOutput`, without signing or
+        broadcasting. It rests until a Lithos block's settlement can fill part or all of it at that
+        rate or better. Each fill sells as much as the rate allows, at least `minFill` unless it sells
+        all that is left, joins its pair's batch at one price with the other orders there, and pays a
+        full Lithos execution fee tier. At most one fill per `minInterval` blocks; the rest stays in
+        the order box. A limit order has no public fallback. `estimatedOut` and `fillsNow` price the
+        whole amount at today's reserves. Requires `lithosdex-v2.client.enabled`.
+      operationId: planLD2Limit
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2LimitRequest'
+      responses:
+        '200':
+          description: The limit order's rate, fills, heights, fees and funding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2LimitPlan'
+        '400':
+          description: >
+            Malformed body, a `minFill` outside 1 to `amountIn`, an unknown `feeTier`, a Lithos fee
+            under its tier's minimum, a minimum fill buying under 0.001 ERG when buying ERG, a start in
+            the past, or an expiry not after the start.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable, or no live settlement singleton. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/limits:
+    post:
+      summary: Place a V2 limit order
+      description: >
+        Fund the limit order `/dex/v2/limits/check` plans, from this wallet. Each fill's payout
+        carries the first order box's ID in R4; the fill that sells the last of it returns the
+        order's remaining ERG and LIT in a box of its own. Cancel or expire it under
+        `/dex/v2/orders/{orderId}/{operation}`. Requires `lithosdex-v2.client.enabled`.
+      operationId: placeLD2Limit
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2LimitRequest'
+      responses:
+        '200':
+          description: The placement transaction and the limit order box
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2LimitPlacementResult'
+        '400':
+          description: As for `/dex/v2/limits/check`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: >
+            Node or wallet unavailable, no live settlement singleton, or ERG/LIT venues too shallow to
+            price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/chains/check:
+    post:
+      summary: Plan a V2 chained order
+      description: >
+        Plan a multi-hop chained order (`LD2_ChainOrder`, 2 to 4 hops) without signing or
+        broadcasting. Searches listed venues for the simple path that leaves the trader most after
+        execution fees, simulates each hop's batch fill, splits between a direct order and a chain
+        when that pays more, and computes intermediate step minimums consistent with `minOutput`.
+
+        A chain pays one routing fee on its final output. The rate rises with the share of the route
+        that V2 pools fill: 0.10% with none, 0.40% when they fill it all. Outputs here are after that
+        fee and before execution fees. The response also quotes one direct swap and two separate
+        swaps in public pools, to compare with `lithosNetOut`. Requires
+        `lithosdex-v2.client.enabled`.
+      operationId: planLD2Chain
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2ChainRequest'
+      responses:
+        '200':
+          description: The planned route, optional direct split, step minimums, fees, and funding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2ChainPlan'
+        '400':
+          description: >
+            Malformed body, duplicate or invalid path assets, mismatched `stepMins`, unknown
+            `feeTier`, Lithos fee under its tier's minimum, or expiry not after the execution height.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: No executable route found between `tokenIn` and `tokenOut`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable, no live settlement singleton, or ERG/LIT venues too shallow to price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/chains:
+    post:
+      summary: Place a V2 chained order
+      description: >
+        Fund the chained order `/dex/v2/chains/check` plans from this wallet. When `mode` is
+        `split`, signs and broadcasts the chained order and its companion protected direct order as
+        two separate transactions. Rejects `direct-only` plans with 422 unless `splitDirect` is set
+        to `false` or an explicit `path` is supplied. Cancel or expire under
+        `/dex/v2/orders/{orderId}/{operation}`. Requires `lithosdex-v2.client.enabled`.
+      operationId: placeLD2Chain
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2ChainRequest'
+      responses:
+        '200':
+          description: The placement transaction(s) and planned route
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LD2ChainPlacementResult'
+        '400':
+          description: As for `/dex/v2/chains/check`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: No executable route, direct pair beats all chains while `splitDirect` is true, or quote falls below `minOutput`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node or wallet unavailable, no live settlement singleton, or ERG/LIT venues too shallow to price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/status:
+    get:
+      summary: LithosDex V2 deployment and fee parameters
+      description: >
+        The deployment's identities, the live settlement singleton's fee parameters, the LIT fee a
+        `lit` tier order would pay now, and how often a Lithos block comes over the mining
+        collector's recent window. `params` is null while the singleton cannot be read; nothing
+        protected can fill then. Requires `lithosdex-v2.client.enabled`.
+      operationId: getLD2Status
+      tags:
+        - lithosdex
+      responses:
+        '200':
+          description: >
+            `enabled`, `executionHeight`, `singletonBoxId`, `hubPoolId`, `litTokenId`, `v1HubPoolId`,
+            `params` (raw nanoERG fee minimums, the CoW and routed splits in bps, a chained order's
+            routing fee in bps with no V2 pools and with only V2 pools as `chainLegacyTargetBps` and
+            `chainAllV2TargetBps`, `chainExitFeeErg`,
+            `maxStreamChunks` and order defaults), `litPerErgMidpoint` (raw LIT per nanoERG),
+            `litTierQuoteLit`, `lithosBlockShare` (0 to 1), `avgLithosWaitBlocks` and
+            `lithosBlockWindow`; the last three null until the mining collector has a reading.
+            `recommendedFallbackBlocks` is a suggested public-fallback delay: about three times the
+            recent wait for a Lithos block, 10 to 120 blocks, or 30 without a reading.
+            `smallSwapPublicThresholdErg` is the nanoERG size under which a direct swap defaults to
+            public. `presets` holds `cl` and `fullRange` fee presets, each with `id`, `name`, fee and
+            paid-out bps, `default`, `guidance` and the raw `policy`. A CL preset also has
+            `compoundShareBps` and `offsetRange`, the band of virtual-to-real reserve multiples it
+            suggests, such as `4x-8x`; a range centred on the price with multiple k is about k times
+            as deep as a full-range pool with the same funds.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: V2 routes disabled, or no V2 settlement deployment configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/pools/{poolId}/price/history:
+    get:
+      summary: A V2 pool's price, liquidity, volume and fee chart
+      description: >
+        One chart from the stats collector, which reads the hub and the 32 deepest V2 pools and CL
+        positions in the background, in memory only. Points sit on heights that are multiples of
+        the range's bucket, so several pools' charts line up, then one more at the tip. `price` is
+        display Y per display X; `reservesX`, `reservesY`, `liquidityX` (the real reserves' worth
+        at that spot), `volumeX` and `feesX` (the bucket's swaps and the fees the pool kept) are raw
+        X. `partial` marks a chart whose start the bounded read did not reach.
+      operationId: getLD2PoolPriceHistory
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: poolId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: range
+          schema:
+            type: string
+            enum: [1D, 1W, 1M, 3M]
+            default: 1D
+      responses:
+        '200':
+          description: "`{poolId, range, changePct, partial, history, stats}`"
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: A malformed pool ID or an unknown `range`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The collector does not read this pool, or DEX statistics are disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: The collector has not finished its first V2 pass. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/pools/{poolId}/activity/recent:
+    get:
+      summary: A V2 pool's recent activity
+      description: >
+        The pool's newest confirmed moves, newest first: SWAP with `tokenIn`, `tokenOut` and raw
+        amounts; FLUSH, SWEEP, DEPOSIT, REDEEM, RESIZE and CONFIGURE with `amountX`, `amountY` and,
+        for share changes, `shares`. `via` reads the transaction's inputs: PROTECTED, STREAM, CHAIN
+        or ARB inside a settlement, PUBLIC_ORDER or DIRECT outside one. From the stats collector,
+        as for the pool's chart.
+      operationId: getLD2PoolRecentActivity
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: poolId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 25
+      responses:
+        '200':
+          description: "`{poolId, executionHeight, activity, stats}`"
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: A malformed pool ID or a `limit` under 1.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The collector does not read this pool, or DEX statistics are disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: The collector has not finished its first V2 pass. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/orders/check:
+    post:
+      summary: Quote a V2 order
+      description: >
+        Quote one order without signing. A protected order is quoted as a settlement fills it with
+        no opposite flow: across every named venue on its pair at the protected fee. A normal one is
+        quoted as `/dex/v2/swap/check` quotes it. Takes the body `/dex/v2/orders` takes; `amountIn`,
+        `tokenIn` and `protected` are enough.
+      operationId: quoteLD2Order
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LD2OrderRequest'
+      responses:
+        '200':
+          description: >
+            `amountOut`, `priceImpactBps`, `effectiveFeeBps`, `poolFeeAmountIn`, the Lithos fees the
+            tier pays, `venues`, and `legs`, each with `poolId`, `kind`, `shareBps`, raw amounts and
+            fee bps. Also `avgLithosWaitBlocks`, `recommendedFallbackBlocks` as in `/dex/v2/status`,
+            and `recommendedPublicFallbackHeight`, the execution height plus that delay.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Malformed body or an unknown `feeTier`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: No named venue on the pair can fill the order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable, no live settlement singleton, or ERG/LIT venues too shallow to price a LIT fee. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/hub/provisions:
+    get:
+      summary: List this wallet's full-range provisions
+      description: >
+        Every provision on the hub and the genesis-proven full-range pools whose owner unit this
+        wallet holds, with its share of the pool, its accrued fees and its share of fees the pool
+        holds until the next flush. `closesPool` marks a pool's last provision: redeeming it
+        deletes the pool and its vault. Requires `lithosdex-v2.client.enabled`.
+      operationId: listLD2Provisions
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      parameters:
+        - in: query
+          name: poolId
+          description: Only this pool's provisions.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "`{executionHeight, provisions}`"
+          content:
+            application/json:
+              schema:
+                type: object
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Node unavailable, or a pool has more provisions than one scan reads. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/hub/provisions/{boxId}:
+    get:
+      summary: Read one full-range provision
+      description: >
+        A live provision on the hub or any genesis-proven full-range pool, found by the provision
+        token its box holds: its shares, principal, accrued fees and `closesPool`, as one entry of
+        the provision list. Any wallet's provision can be read.
+      operationId: getLD2Provision
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: boxId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The provision.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Malformed box ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: No live provision with this box ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/hub/{operation}/check:
+    post:
+      summary: Quote a full-range custody operation
+      description: >
+        What `deposit`, `resize`, `redeem`, `claim` or `flush` would move on the full-range pool
+        `poolId` names, the hub by default, without signing. `signedAmountX` and `signedAmountY`
+        enter the pool when positive and leave it when negative.
+
+
+        A redeem reports `closesPool`. When it is true the provision is the pool's last, and
+        redeeming it deletes the pool and its vault: the payout takes everything the pool, the vault
+        and the provision hold, unflushed and unclaimed fees and the rent buffer included, and needs
+        no current fee checkpoint. The amounts are then the pool's whole X and Y, the accrued fields
+        what the vault holds, and `payoutNanoErg` all the ERG the payout takes.
+      operationId: quoteLD2HubOperation
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: operation
+          required: true
+          schema:
+            type: string
+            enum: [deposit, resize, redeem, claim, flush]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                poolId: { type: string }
+                shares: { type: string }
+                provisionBoxId: { type: string }
+      responses:
+        '200':
+          description: The pool, shares, amounts, accrued fees and warnings.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Malformed body, or `poolId` names a CL position.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: An unknown operation, or no such pool or provision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/hub/{operation}:
+    post:
+      summary: Run a full-range custody operation
+      description: >
+        Sign and send `deposit`, `resize`, `redeem`, `claim` or `flush` on the full-range pool
+        `poolId` names, the hub by default, from this wallet. `refresh`, `refresh-vault` and
+        `refresh-provision` renew the pool, its vault or a provision once storage rent nears.
+        `expectedPoolBoxId` refuses the operation if the pool has moved since it was quoted.
+
+
+        A redeem reports `closesPool`. When it is true the provision was the pool's last: the pool
+        and its vault are deleted and `payoutBoxId` holds everything they and the provision held.
+      operationId: executeLD2HubOperation
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: operation
+          required: true
+          schema:
+            type: string
+            enum: [deposit, resize, redeem, claim, flush, refresh, refresh-vault, refresh-provision]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                poolId: { type: string }
+                shares: { type: string }
+                provisionBoxId: { type: string }
+                expectedPoolBoxId: { type: string }
+      responses:
+        '200':
+          description: "`txId` and the IDs of the boxes it made, such as `poolBoxId`, `payoutBoxId` and `ownerBoxId`."
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Malformed body, or `poolId` names a CL position.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: An unknown operation, or no such pool or provision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: The pool's vault or the node is unavailable. Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/positions:
+    get:
+      summary: List this wallet's CL positions and pending mints
+      description: >
+        Every CL position whose owner unit this wallet holds, with its range in display prices, and
+        every mint request this wallet funded that has not executed. Requires
+        `lithosdex-v2.client.enabled`.
+      operationId: listLD2Positions
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      parameters:
+        - in: query
+          name: poolId
+          description: Only this position, or positions holding this token.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: >
+            `{executionHeight, positions, pendingMints}`. Each position also carries its range risk:
+            `rangePositionPct` (0 at the lower edge, 100 at the upper), `distanceToLowerBps`,
+            `distanceToUpperBps`, and `rangeEdgeStatus`: `in-range`, `approaching-lower`,
+            `approaching-upper` (within 5% of an edge), `out-of-range-lower` or `out-of-range-upper`.
+            `entryRealX`, `entryRealY`, `entryPrice` and `entryHeight` come from its mint box.
+            `valueVsHoldX` and `valueVsHoldBps` compare its reserves plus pending fees with holding
+            the mint reserves, both valued in tokenX at the current price. `timeInRangePct` is the
+            block-weighted share of recent history with both reserves non-zero. The entry and
+            value-vs-hold fields are null when the mint box cannot be read.
+          content:
+            application/json:
+              schema:
+                type: object
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/positions/lookup/{id}:
+    get:
+      summary: Look up a V2 provision, CL position or mint request
+      description: >
+        A full-range provision by its box or owner unit, a CL position by its ID or box, or a pending
+        mint by its request box. Public chain state only.
+      operationId: lookupLD2Position
+      tags:
+        - lithosdex
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "`{kind, provision, position, pendingMint}`, `kind` naming the one that is set."
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Nothing live matches the ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/auctions:
+    get:
+      summary: List live rollup fee auctions
+      description: >
+        Rollup fee auctions on the schedules settlements pin: the token each sells, its price now,
+        what buying it costs with the box's own ERG, its worth at the listed pools' midpoints when
+        they reach the token, and the heights its price halves and reaches its floor.
+      operationId: listLD2Auctions
+      tags:
+        - lithosdex
+      responses:
+        '200':
+          description: "`{executionHeight, auctions}`"
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /dex/v2/auctions/buy/check:
+    post:
+      summary: Quote buying rollup fee auctions
+      description: Price buying up to 16 auctions in one transaction without signing.
+      operationId: quoteLD2AuctionBuy
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [boxIds]
+              properties:
+                boxIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: The total price, what the wallet pays, the tokens received and warnings.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: An auction is not live.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: An auction already has an unconfirmed spend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: An auction is not yet open to buyers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/auctions/buy:
+    post:
+      summary: Buy rollup fee auctions
+      description: >
+        Buy the named auctions in one transaction, paying their price into the rollup's fee box and
+        taking their tokens into this wallet. Refused when they now cost more than `maxCostNanoErg`.
+      operationId: buyLD2Auctions
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [boxIds, maxCostNanoErg]
+              properties:
+                boxIds:
+                  type: array
+                  items: { type: string }
+                maxCostNanoErg: { type: string }
+      responses:
+        '200':
+          description: The check's figures, plus `txId`, `outcome` and `payoutBoxId`.
+          content:
+            application/json:
+              schema:
+                type: object
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The auctions now cost more than `maxCostNanoErg`, or one has an unconfirmed spend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/pools/create/check:
+    post:
+      summary: Quote creating a V2 full-range pool
+      description: >
+        Validate pair canonicalization, reserves, rent buffer and fee policy for a staged
+        `LD2_FullRangeCreate` full-range pool creation without signing or broadcasting.
+        Requires `lithosdex-v2.client.enabled`.
+      operationId: quoteLD2PoolCreate
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokenX, tokenY, amountX, amountY]
+              properties:
+                tokenX: { type: string }
+                tokenY: { type: string }
+                amountX: { type: string }
+                amountY: { type: string }
+                rentBuffer: { type: string }
+                protectedFeeNum: { type: integer }
+                publicPaidOutBps: { type: integer }
+                protectedPaidOutBps: { type: integer }
+                policy:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: >
+            Canonicalized creation quote and `warnings`. For an ERG pair, `rawUnitsPerX` is raw tokenY
+            per ERG at the starting price, and `coarsePrecision` is true under 1,000, where small swaps
+            round coarsely.
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /dex/v2/pools/create:
+    post:
+      summary: Create a V2 full-range pool via the staged creation contract
+      description: >
+        Build and sign the funding request and all four `LD2_FullRangeCreate` stages before
+        broadcasting, verify the final pool and first provision read back cleanly, and broadcast
+        sequentially stopping on the first refusal. Requires `acknowledgeLocked: true` and `api_key`.
+      operationId: executeLD2PoolCreate
+      security:
+        - ApiKeyAuth: []
+      tags:
+        - lithosdex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokenX, tokenY, amountX, amountY, acknowledgeLocked]
+              properties:
+                tokenX: { type: string }
+                tokenY: { type: string }
+                amountX: { type: string }
+                amountY: { type: string }
+                rentBuffer: { type: string }
+                protectedFeeNum: { type: integer }
+                publicPaidOutBps: { type: integer }
+                protectedPaidOutBps: { type: integer }
+                policy:
+                  type: array
+                  items: { type: string }
+                acknowledgeLocked: { type: boolean }
+      responses:
+        '200':
+          description: Created pool identities and per-step broadcast outcomes
+          content:
+            application/json:
+              schema:
+                type: object
+        '403':
+          description: Missing or wrong api_key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
   /dex/swap/check:
     post:
       summary: Quote a swap
@@ -9405,7 +10626,9 @@ components:
     StatsStorageView:
       type: object
       required: [status, busy, pending, coalescedSnapshots]
-      description: Whether DEX snapshots are being saved. Mining history reports its own storage failures through `mining.status`.
+      description: >
+        Whether ERG:LIT V1 DEX snapshots are being saved. `disabled` unless `stats.dex.v1.storage` is on; the graphs
+        are held in memory either way. Mining history reports its own storage failures through `mining.status`.
       properties:
         status:
           type: string
@@ -13422,6 +14645,717 @@ components:
           description: nanoERG paid to place the order. Decimal string.
           example: '2000000'
 
+    LD2OrderRequest:
+      description: A V2 order. Raw amounts are decimal strings.
+      type: object
+      x-tags: lithosdex
+      required:
+        - tokenIn
+        - amountIn
+        - minOutput
+        - expiryHeight
+      properties:
+        tokenIn:
+          type: string
+          description: Token sold, or `ERG`.
+          example: 'ERG'
+        tokenOut:
+          type: string
+          description: Token bought, or `ERG`. LIT when selling ERG and left out.
+        amountIn:
+          type: string
+          description: Raw amount sold.
+          example: '1000000000'
+        minOutput:
+          type: string
+          description: Least raw amount the recipient accepts.
+          example: '1900000000'
+        maxDropBps:
+          type: integer
+          format: int64
+          description: Largest drop from the previous block's price the order accepts, in basis points. Default 200.
+        expiryHeight:
+          type: integer
+          description: First height at which the order no longer fills and can be returned.
+        protected:
+          type: boolean
+          description: Fill only inside Lithos blocks' settlement batches. Default false.
+        publicFallbackHeight:
+          type: integer
+          description: >
+            Height from which anyone may fill the order outside a Lithos block. Defaults to the
+            current height for a normal order and to never for a protected one.
+        feeTier:
+          type: string
+          enum: [erg, lit]
+          description: A protected order's Lithos fee tier. Default `erg`.
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee in nanoERG. Defaults to the tier's minimum.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%.
+        publicExecFeeErg:
+          type: string
+          description: A public executor's fee in nanoERG. 3000000 by default when the order has a fallback height.
+        venues:
+          type: array
+          items:
+            type: string
+          description: Pool NFTs the order may fill on. Every one must be listed in a block for it to fill there.
+        poolId:
+          type: string
+          description: One venue, instead of `venues`.
+    LD2OrderPlacementResult:
+      description: Result of placing a V2 order
+      type: object
+      x-tags: lithosdex
+      required:
+        - outcome
+        - txId
+        - orderBoxId
+        - lithosExecFeeErg
+        - lithosExecFeeLit
+        - venues
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, rejected, uncertain]
+          description: Node submission outcome; uncertain retains the known transaction ID and input ownership.
+        txId:
+          type: string
+        reason:
+          type: string
+          description: Why the node refused or could not confirm the submission.
+        orderBoxId:
+          type: string
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee in nanoERG the order pays.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee the order pays, 0 for the ERG tier.
+        venues:
+          type: array
+          items:
+            type: string
+          description: Pool NFTs the order names.
+    LD2StreamRequest:
+      description: A V2 stream. Raw amounts are decimal strings.
+      type: object
+      x-tags: lithosdex
+      required:
+        - tokenIn
+        - amountIn
+        - minOutput
+      properties:
+        tokenIn:
+          type: string
+          description: Token sold, or `ERG`.
+          example: 'ERG'
+        tokenOut:
+          type: string
+          description: Token bought, or `ERG`. LIT when selling ERG and left out.
+        amountIn:
+          type: string
+          description: Raw amount sold over all chunks. Each chunk sells `amountIn / chunks`, rounded down.
+          example: '24000000000'
+        minOutput:
+          type: string
+          description: >
+            Least raw amount the recipient accepts over all chunks. Each chunk must buy at least
+            `minOutput / chunks`, rounded up; buying ERG, at least 1000000.
+          example: '45000000000'
+        chunks:
+          type: integer
+          description: Number of equal chunks, 1 to 720. Default 24.
+        minInterval:
+          type: integer
+          description: Least blocks between two fills, at least 1. Default 1.
+        startHeight:
+          type: integer
+          description: First height a chunk may fill at. Default the next block.
+        expiryHeight:
+          type: integer
+          description: >
+            First height at which no chunk fills and the stream can be returned. Default the start
+            plus 720 blocks, or 5 × chunks × max(minInterval, 6) when longer.
+        maxDropBps:
+          type: integer
+          format: int64
+          description: Largest drop from the previous block's price each chunk accepts, in basis points. Default 200.
+        feeTier:
+          type: string
+          enum: [erg, lit]
+          description: The Lithos fee tier each chunk pays. Default `erg`.
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee per chunk in nanoERG. Defaults to the tier's minimum.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee per chunk, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%.
+        venues:
+          type: array
+          items:
+            type: string
+          description: >
+            Pool NFTs each chunk may fill on; every one must be listed in a block for a chunk to fill
+            there. Default every full-range pool on the pair, and on ERG/LIT the V1 pool while
+            settlements list it.
+    LD2StreamPlan:
+      description: A planned V2 stream
+      type: object
+      x-tags: lithosdex
+      required:
+        - executionHeight
+        - chunks
+        - chunkIn
+        - chunkMinOut
+        - amountIn
+        - minInterval
+        - startHeight
+        - expiryHeight
+        - maxDropBps
+        - lithosExecFeeErg
+        - lithosExecFeeLit
+        - streamValue
+        - venues
+      properties:
+        executionHeight:
+          type: integer
+        chunks:
+          type: integer
+        chunkIn:
+          type: string
+          description: Raw amount each chunk sells.
+        chunkMinOut:
+          type: string
+          description: Least raw amount each chunk buys.
+        amountIn:
+          type: string
+          description: Raw amount the stream sells over all chunks, `chunks × chunkIn`.
+        minInterval:
+          type: integer
+        startHeight:
+          type: integer
+        expiryHeight:
+          type: integer
+        maxDropBps:
+          type: integer
+          format: int64
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee per chunk in nanoERG.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee per chunk, 0 for the ERG tier.
+        estimatedChunkOut:
+          type: string
+          nullable: true
+          description: Raw output one chunk would buy at today's reserves. Null when no named venue can fill it.
+        estimatedTotalOut:
+          type: string
+          nullable: true
+          description: "`estimatedChunkOut × chunks`."
+        priceImpactBps:
+          type: integer
+          nullable: true
+          description: One chunk's shortfall from the pair's midpoint, net of the pool fee.
+        effectiveFeeBps:
+          type: integer
+          nullable: true
+          description: The protected pool fee one chunk pays, weighted over the pools it fills on.
+        legs:
+          type: array
+          description: The pools one chunk's residual fills on, as for `/dex/v2/orders/check`.
+          items:
+            type: object
+        streamValue:
+          type: string
+          description: >
+            nanoERG the stream box holds: per chunk its ERG sold, its fee and, buying a token, a
+            0.001 ERG payout box; plus 0.001 ERG for the last chunk's refund.
+        venues:
+          type: array
+          items:
+            type: string
+    LD2StreamPlacementResult:
+      description: Result of placing a V2 stream, with its plan
+      allOf:
+        - $ref: '#/components/schemas/LD2StreamPlan'
+        - type: object
+          required:
+            - outcome
+            - txId
+            - streamBoxId
+          properties:
+            outcome:
+              type: string
+              enum: [accepted, rejected, uncertain]
+              description: Node submission outcome; uncertain retains the known transaction ID and input ownership.
+            txId:
+              type: string
+            reason:
+              type: string
+              description: Why the node refused or could not confirm the submission.
+            streamBoxId:
+              type: string
+    LD2LimitRequest:
+      description: A V2 limit order. Raw amounts are decimal strings.
+      type: object
+      x-tags: lithosdex
+      required:
+        - tokenIn
+        - amountIn
+        - minOutput
+      properties:
+        tokenIn:
+          type: string
+          description: Token sold, or `ERG`.
+          example: 'ERG'
+        tokenOut:
+          type: string
+          description: Token bought, or `ERG`. LIT when selling ERG and left out.
+        amountIn:
+          type: string
+          description: Raw amount sold over all fills.
+          example: '24000000000'
+        minOutput:
+          type: string
+          description: >
+            Least raw amount the whole of `amountIn` buys. Every fill buys at least its share at this
+            rate, rounded up.
+          example: '45000000000'
+        minFill:
+          type: string
+          description: >
+            Least raw amount a fill sells, unless it sells all that is left. Sets the most fills the
+            order pays fees for, `ceil(amountIn / minFill)`. Buying ERG, a minimum fill must buy at
+            least 1000000. Default a tenth of `amountIn`, rounded up.
+        minInterval:
+          type: integer
+          description: Least blocks between two fills, at least 1. Default 1.
+        startHeight:
+          type: integer
+          description: First height a fill may happen at. Default the next block.
+        expiryHeight:
+          type: integer
+          description: First height at which nothing fills and the order can be returned. Default the start plus 21600 blocks.
+        maxDropBps:
+          type: integer
+          format: int64
+          description: Largest drop from the previous block's price each fill accepts, in basis points. Default 200.
+        feeTier:
+          type: string
+          enum: [erg, lit]
+          description: The Lithos fee tier each fill pays. Default `erg`.
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee per fill in nanoERG. Defaults to the tier's minimum.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee per fill, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%.
+        venues:
+          type: array
+          items:
+            type: string
+          description: >
+            Pool NFTs each fill may fill on; every one must be listed in a block for a fill there.
+            Default every full-range pool on the pair, and on ERG/LIT the V1 pool while settlements
+            list it.
+    LD2LimitPlan:
+      description: A planned V2 limit order
+      type: object
+      x-tags: lithosdex
+      required:
+        - executionHeight
+        - amountIn
+        - minOutput
+        - minFill
+        - maxFills
+        - minInterval
+        - startHeight
+        - expiryHeight
+        - maxDropBps
+        - lithosExecFeeErg
+        - lithosExecFeeLit
+        - limitValue
+        - venues
+      properties:
+        executionHeight:
+          type: integer
+        amountIn:
+          type: string
+        minOutput:
+          type: string
+        minFill:
+          type: string
+        maxFills:
+          type: integer
+          format: int64
+          description: The most fills the order pays fees for, `ceil(amountIn / minFill)`.
+        minInterval:
+          type: integer
+        startHeight:
+          type: integer
+        expiryHeight:
+          type: integer
+        maxDropBps:
+          type: integer
+          format: int64
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee per fill in nanoERG.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee per fill, 0 for the ERG tier.
+        estimatedOut:
+          type: string
+          nullable: true
+          description: Raw output the whole amount would buy at today's reserves. Null when no named venue can fill it.
+        fillsNow:
+          type: boolean
+          nullable: true
+          description: Whether `estimatedOut` meets `minOutput`. Null with `estimatedOut`.
+        priceImpactBps:
+          type: integer
+          nullable: true
+          description: The whole amount's shortfall from the pair's midpoint, net of the pool fee.
+        effectiveFeeBps:
+          type: integer
+          nullable: true
+          description: The protected pool fee the whole amount pays, weighted over the pools it fills on.
+        legs:
+          type: array
+          description: The pools the whole amount's residual fills on, as for `/dex/v2/orders/check`.
+          items:
+            type: object
+        limitValue:
+          type: string
+          description: >
+            nanoERG the order box holds: the ERG sold when selling ERG, per possible fill its fee and,
+            buying a token, a 0.001 ERG payout box; plus 0.001 ERG for the last fill's refund.
+        venues:
+          type: array
+          items:
+            type: string
+    LD2LimitPlacementResult:
+      description: Result of placing a V2 limit order, with its plan
+      allOf:
+        - $ref: '#/components/schemas/LD2LimitPlan'
+        - type: object
+          required:
+            - outcome
+            - txId
+            - limitBoxId
+          properties:
+            outcome:
+              type: string
+              enum: [accepted, rejected, uncertain]
+              description: Node submission outcome; uncertain retains the known transaction ID and input ownership.
+            txId:
+              type: string
+            reason:
+              type: string
+              description: Why the node refused or could not confirm the submission.
+            limitBoxId:
+              type: string
+    LD2ChainRequest:
+      description: A V2 chained order request (2 to 4 hops, with optional direct/chain split). Raw amounts are decimal strings.
+      type: object
+      x-tags: lithosdex
+      required:
+        - tokenIn
+        - amountIn
+        - minOutput
+      properties:
+        tokenIn:
+          type: string
+          description: Token sold, or `ERG`.
+          example: 'ERG'
+        tokenOut:
+          type: string
+          description: Token bought, or `ERG`. Defaults to LIT when selling ERG and omitted.
+        amountIn:
+          type: string
+          description: Total raw input amount to trade.
+          example: '20000000000'
+        minOutput:
+          type: string
+          description: Least total raw output accepted by the recipient.
+          example: '15000000000'
+        path:
+          type: array
+          items:
+            type: string
+          description: >
+            Optional explicit path of 3 to 5 distinct assets (`ERG` or 64-hex token IDs), starting
+            at `tokenIn` and ending at `tokenOut`. Disables automatic direct/chain splitting.
+        stepMins:
+          type: array
+          items:
+            type: string
+          description: >
+            Optional explicit minimum raw amount on arrival at each asset in `path` (same length,
+            starting at `amountIn` and ending at `minOutput`). Requires `path`. When omitted,
+            intermediate minimums are derived from `minOutput` at expected hop rates.
+        splitDirect:
+          type: boolean
+          description: >
+            When true (default) and no explicit `path` is given, split `amountIn` between a direct
+            protected order and a chained order at equal marginal price whenever the split beats
+            either alone.
+        expiryHeight:
+          type: integer
+          description: First height at which no hop fills and the chain can be expired. Default `executionHeight + 720`.
+        maxDropBps:
+          type: integer
+          format: int64
+          description: Largest drop from the previous block's quote on each hop and on the direct pair, in basis points. Default 200.
+        feeTier:
+          type: string
+          enum: [erg, lit]
+          description: Lithos execution fee tier per tier charged (funds `hops` tiers, returning unused tiers at the last hop). Default `erg`.
+        lithosExecFeeErg:
+          type: string
+          description: Lithos execution fee per tier in nanoERG. Defaults to the tier's minimum.
+        lithosExecFeeLit:
+          type: string
+          description: Raw LIT fee per tier, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%.
+        venues:
+          type: array
+          items:
+            type: string
+          description: >
+            Optional venue NFT IDs (`R5`) overriding the planner's defaults. Every named venue must
+            be listed in a block for the chain to fill there.
+    LD2ChainPlan:
+      description: A planned V2 chained order (and optional equal-marginal-price direct split)
+      type: object
+      x-tags: lithosdex
+      required:
+        - executionHeight
+        - mode
+        - tokenIn
+        - tokenOut
+        - amountIn
+        - minOutput
+        - totalExpectedOut
+        - directOnlyOut
+        - chainOnlyOut
+        - maxDropBps
+        - expiryHeight
+        - lithosExecFeeErg
+        - lithosExecFeeLit
+      properties:
+        executionHeight:
+          type: integer
+        mode:
+          type: string
+          enum: [chain-only, split, direct-only]
+        tokenIn:
+          type: string
+        tokenOut:
+          type: string
+        amountIn:
+          type: string
+        minOutput:
+          type: string
+        totalExpectedOut:
+          type: string
+        directOnlyOut:
+          type: string
+        chainOnlyOut:
+          type: string
+        maxDropBps:
+          type: integer
+          format: int64
+        expiryHeight:
+          type: integer
+        lithosExecFeeErg:
+          type: string
+        lithosExecFeeLit:
+          type: string
+        tierValueOut:
+          type: string
+          description: >
+            One Lithos fee tier, its LIT part included, in raw `tokenOut` at the listed pools'
+            midpoints. Routes are compared by output less this per tier they pay; 0 when `tokenOut`
+            has no priced path from ERG, and routes are then compared gross.
+        lithosNetOut:
+          type: string
+          description: Raw `totalExpectedOut` less the execution fee of every tier the plan pays.
+        bestDirectOut:
+          type: string
+          nullable: true
+          description: >
+            Raw output of swapping all of `amountIn` in the best single pool on the pair, at its
+            public fee. Null when no listed pool trades the pair. Network fees are not deducted.
+        manualTwoSwapOut:
+          type: string
+          nullable: true
+          description: >
+            Raw output of two separate swaps, each in one pool at its public fee, through the best
+            intermediate asset. Nothing protects the price between the two. Null when no two listed
+            pools connect the pair. Network fees are not deducted.
+        manualTwoSwapVia:
+          type: string
+          nullable: true
+          description: The intermediate asset of `manualTwoSwapOut`, `ERG` or a token ID.
+        feeTiers:
+          type: integer
+          format: int64
+          description: Execution fee tiers the whole plan is expected to pay.
+        feeDragBps:
+          type: integer
+          format: int64
+          description: Execution fees as a share of `totalExpectedOut`, in bps.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: >
+            Reasons this chain may not suit the trade, such as a small amount or two separate swaps
+            paying as much. Empty when there are none. They never stop a placement.
+        direct:
+          type: object
+          nullable: true
+          properties:
+            amountIn:
+              type: string
+            expectedOut:
+              type: string
+            minOutput:
+              type: string
+            orderValue:
+              type: string
+            venues:
+              type: array
+              items:
+                type: string
+        chain:
+          type: object
+          nullable: true
+          properties:
+            amountIn:
+              type: string
+            expectedFinalNet:
+              type: string
+            minOutput:
+              type: string
+            v2ShareBps:
+              type: integer
+              format: int64
+              description: Share of the route that V2 pools fill, in bps, averaged over its hops.
+            effectiveTargetBps:
+              type: number
+              description: The routing fee's rate at that share, in bps of the route's final output.
+            routingCost:
+              type: string
+              description: >
+                Raw `tokenOut` the routing fee takes, already deducted from `expectedFinalNet`. It is
+                paid to liquidity providers and the Lithos rollup.
+            estimatedFeeTiers:
+              type: integer
+              format: int64
+            fundedFeeTiers:
+              type: integer
+            requiredErg:
+              type: string
+            path:
+              type: array
+              items:
+                type: object
+                properties:
+                  asset:
+                    type: string
+                  minAmount:
+                    type: string
+            hops:
+              type: array
+              items:
+                type: object
+                properties:
+                  tokenIn:
+                    type: string
+                  tokenOut:
+                    type: string
+                  amountIn:
+                    type: string
+                  amountOut:
+                    type: string
+                  holdback:
+                    type: string
+                  forwardAmount:
+                    type: string
+                  legacy:
+                    type: boolean
+                  venuesUsed:
+                    type: array
+                    items:
+                      type: string
+            expectedExcess:
+              type: array
+              items:
+                type: object
+                properties:
+                  asset:
+                    type: string
+                  amount:
+                    type: string
+            venues:
+              type: array
+              items:
+                type: string
+    LD2ChainPlacementResult:
+      description: Result of placing a V2 chained order (and companion direct order when split)
+      allOf:
+        - $ref: '#/components/schemas/LD2ChainPlan'
+        - type: object
+          required:
+            - outcome
+            - txId
+            - chainBoxId
+          properties:
+            outcome:
+              type: string
+              enum: [accepted, rejected, uncertain]
+            txId:
+              type: string
+            reason:
+              type: string
+            chainBoxId:
+              type: string
+            directOrder:
+              type: object
+              nullable: true
+              properties:
+                txId:
+                  type: string
+                outcome:
+                  type: string
+                  enum: [accepted, rejected, uncertain, unsent]
+                reason:
+                  type: string
+                orderBoxId:
+                  type: string
+    LD2TxResult:
+      description: A submitted V2 transaction
+      type: object
+      x-tags: lithosdex
+      required:
+        - outcome
+        - txId
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, rejected, uncertain]
+          description: Node submission outcome; uncertain retains the known transaction ID and input ownership.
+        txId:
+          type: string
+        reason:
+          type: string
+          description: Why the node refused or could not confirm the submission.
     LDOrder:
       description: >
         An outstanding LithosDex order owned by this wallet. Which term fields are present depends on

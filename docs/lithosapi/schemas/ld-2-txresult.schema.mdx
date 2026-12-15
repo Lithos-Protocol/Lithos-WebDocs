@@ -1,0 +1,33 @@
+---
+id: ld-2-txresult
+title: "LD2TxResult"
+description: "A submitted V2 transaction"
+sidebar_label: "LD2TxResult"
+hide_title: true
+hide_table_of_contents: true
+schema: true
+sample: {"outcome":"accepted","txId":"string","reason":"string"}
+custom_edit_url: null
+---
+
+import Schema from "@theme/Schema";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"LD2TxResult"}
+>
+</Heading>
+
+
+
+A submitted V2 transaction
+
+<Schema
+  schema={{"description":"A submitted V2 transaction","type":"object","x-tags":"lithosdex","required":["outcome","txId"],"properties":{"outcome":{"type":"string","enum":["accepted","rejected","uncertain"],"description":"Node submission outcome; uncertain retains the known transaction ID and input ownership."},"txId":{"type":"string"},"reason":{"type":"string","description":"Why the node refused or could not confirm the submission."}},"title":"LD2TxResult"}}
+  schemaType={"response"}
+>
+  
+</Schema>
+            

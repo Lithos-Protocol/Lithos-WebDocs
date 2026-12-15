@@ -1,0 +1,72 @@
+---
+id: list-ld-2-orders
+title: "List this wallet's V2 orders"
+description: "This wallet's live orders, streams and chained orders, read from chain and mempool by the recipient each names, newest first; then, with `status=all`, those this client placed since it started and that have since filled, been cancelled or expired. A stream or chained order is listed once, under the ID of its first box (`rootOrderId`); `orderId` is its live box. Requires `lithosdex-v2.client.enabled`."
+sidebar_label: "List this wallet's V2 orders"
+hide_title: true
+hide_table_of_contents: true
+api: eJztWE1z2zYQ/Ss7uDSZQSRFbQ5hpgdN7dSeOE2mdXtxPCUErkTEIMAAS1mqhv+9swAp27Fy6K2T8cUmCGC/3tvlrvaiwqiDacl4JwpxWZsIt8papB8iWLNB8KHCECVECqiaCMpVoGtlHFaHvYCqglXwTd5JZxpsWu8tLHdANUJAbVqDjgCVrsGpBqMEh7cYCVYmRHrD55yEW0M1lJEUdfFnZW0pgWofEYiN0zYJaa3SWEE0TiMYgkgqEFZJM9WKoFYbHLZXxlqsJCwRHWjlNPIafADctiZgNYHF4B6/fOAcGA5DZNHeaZTQOX7LHp2fgF+BoZjNh6XfwrMyeE8f+OZ5VT5/A6UfnlkQn00xXfrtBH7HL50JGKG0hh2scPtiM59kByfo1NJiVU4+OSGFbzEoxui8EoVggy5O5klNFFJE1F0wtBPF1V4sWvMOd4uOalFcXffXUpBaR1FciYMacS1Fq4JqkFgA3zKM/pcOw05IweCIQmQIWL6usVGi2AvatXknGLcWUqDrGhbtW2QzlbUsu8KV6iyJIr3oe3lcvjWNoWPijSNcYxBSNMaZhlW8lKJR2/w8n83u6Xg169nJgLH1LmJkOfPZjP895Ha5xy3qjldnaNY1yYG/fTmBUyZlRlyrEAzDMkIn4QGqcth5Z1xVwrP0PKaHhOSUzCR6LqFsfIUlPGuDJ9TENGy7pTWa93KAeRddZdxaAsdRJsKm5cjcA2nlSNnnMrFJxYjECahuQTW+c5QTdIWcXWXKkgYdXW6z4SwwPadTZZa/SBc/dFQmjsON87fuDagxJ1iRrjt3AyuDtooSVHZzCFiZNV/gilhHY9xbk9KWH88dYdgoO2h0uCXezQiULCqXDFZStopqvqe7ENDRmW95RZ6UPfNt5AVuDb1FPA3rQaL2Tauc8W7EJ2eM9o7QEdNAta01OqXP9HNkLuwfc84vP6Mm0fd9L8VPx/izcNC5FJsDcswgTt/GcOw6iqZCeAnkYT6bTf6LFQ9VnYbgA4yUzpV18fFcyK+sZdqnIlJxEiLfSu8Uy+ccIWVSRraBKwiZnB754LF8O2aG9hVyqm9V01rkhJv1ByVHasIxGQ3GqNbI7LXKOOPWw0eBhXAZ5dVo/0GTSORxykLEsMEwnOgPnh3R7jpruXKKgkKHX1tzku5hlSXB/U3GnQwlvYvWnGZVAx1+fIzRexMj++ED3Abv1qBa8/cN7p5Q/05Qf3UM9d98hdA5tVEmKeTPOIXdU65/L6gf+oqjOD3B/F3A3EvRINWem+k1ctC58xCFmFa4nW7mU3/XWrOVuUfughWFqInaYjq1Xitb+0jF69ls9ihGF6nXhl/ytMJAc5M6Nup/MEkycPfb9UcdR2vgBnegOqp9MP8kpkEXseKpKquYwGWNUKtY55ibmK40HU8kOM5JxsHOdwy8W5n1OMUMg8dEJRvOVKzLLG5IAtgo2yFPLmWN1vqhtRrwybfu2vm7719q9mtUFYaEgXErf8S7j+dw4nXH/Wn2bOXzZDUEb5iE4L2v0Mbk9ydXY0BQIfEuNdTcbS2RPYs8pzkCpYOP3AfvwFPNMxxz76AmjuR8qCa5xlhn615OZhOGdeTPY0BzKVA6lYI7bsRiOl0bqrvlRPtmmu+9+Bg8ee3TNCRaH6lRKdOG2F2YSBm8w/D91xwOLHwQuP1dCXqa1/+n8/qQIoRbmqbyyBUucWQ/lJorwYO4FJs5j/cZ6GspuKLw5n6/VBH/DLbv+XWenLkIVSYmRaJYKRtRCk65e7N6SllRCMFT9zcOj4P33dlrXgSTq+zVdS/H9GWV+dJCa2zv33r09WMph7L66+kl/yAw1LW7kpErxPDA0sctt3sge6wlWTn/ZYeOHt7vcynq+8P5vPXNG4Nz42mG57rv+38BC2uknA==
+sidebar_class_name: "get api-method"
+info_path: docs/lithosapi/lithos-client-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"List this wallet's V2 orders"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"get"}
+  path={"/dex/v2/orders"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+This wallet's live orders, streams and chained orders, read from chain and mempool by the recipient each names, newest first; then, with `status=all`, those this client placed since it started and that have since filled, been cancelled or expired. A stream or chained order is listed once, under the ID of its first box (`rootOrderId`); `orderId` is its live box. Requires `lithosdex-v2.client.enabled`.
+
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+  children={"Request"}
+>
+</Heading>
+
+<ParamsDetails
+  parameters={[{"in":"query","name":"status","schema":{"type":"string","enum":["open","all"],"default":"all"}},{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":50}}]}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  title={"Body"}
+  body={undefined}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  id={undefined}
+  label={undefined}
+  responses={{"200":{"description":"`{executionHeight, orders}`. Each order carries `orderId`, `rootOrderId`, `orderKind` (order, stream, limit, chain), `mode` (protected, public), `status` (pending, open, filling, filled, cancelled, expired), its assets, raw amounts and fees, `placementTxId`, `fillTxId` and `filledAmountOut` once known; a stream its chunk fields, a limit order `amountLeft`, `minFill`, `minInterval` and `nextFillHeight`, a chain its `path`, `currentHop`, `totalHops`, `exitFeeErg` and `companionOrderId`.\n","content":{"application/json":{"schema":{"type":"object"}}}},"400":{"description":"An unknown `status`, or `limit` outside 1 to 200.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"403":{"description":"Missing or wrong api_key","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"503":{"description":"Node unavailable. Retry.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"default":{"description":"Error","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}}}}
+>
+  
+</StatusCodes>
+
+
+      

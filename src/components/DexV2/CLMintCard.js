@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from '@docusaurus/Link';
 import * as api from './api';
 import { dx } from './store';
 import { TokenModal } from './Overlays';
 import { Callout, Icon, Seg, TokenIcon } from './ui';
+import { Guardrails, PresetPicker, defaultPreset, guardrails, presetFeeStrings, suggestClPreset } from './presets';
 import {
   MIN_RENT_NANO,
   big,
@@ -11,8 +12,13 @@ import {
   decimalsOf,
   fmtPrice,
   fmtRaw,
+  pairVolatility,
   poolSpotPrice,
+  presetDepth,
+  rangeDepth,
+  rangeForDepth,
   rawToInputStr,
+  rawUnitsPerErg,
   shortId,
 } from './math';
 import s from './dexv2.module.css';
@@ -40,14 +46,18 @@ export default function CLMintCard({
 }) {
   const [picking, setPicking] = useState(null);
   const [clPreset, setClPreset] = useState('wide');
+  // A fee preset also sets the range: this many times deeper than full range, around spot
+  const [presetDepthSel, setPresetDepthSel] = useState(null);
+  const [feePreset, setFeePreset] = useState(null);
+  const presetsApplied = useRef(false);
   const [manualSpotStr, setManualSpotStr] = useState('');
   const [clMinStr, setClMinStr] = useState('');
   const [clMaxStr, setClMaxStr] = useState('');
   const [activeSide, setActiveSide] = useState('x'); // 'x' | 'y'
   const [amtXStr, setAmtXStr] = useState('');
   const [amtYStr, setAmtYStr] = useState('');
-  const [clProtPct, setClProtPct] = useState('0.45');
-  const [clPubPct, setClPubPct] = useState('1.00');
+  const [clProtPct, setClProtPct] = useState('0.3');
+  const [clPubPct, setClPubPct] = useState('3');
   const [clPaidPct, setClPaidPct] = useState('0.15');
   const [clCompoundPct, setClCompoundPct] = useState('0');
   const [clName, setClName] = useState('');
@@ -71,17 +81,64 @@ export default function CLMintCard({
 
   const spot = poolSpot > 0 ? poolSpot : parseFloat(manualSpotStr) || 0;
 
-  // Seed Min / Max inputs whenever spot loads, pair changes, or preset is clicked
+  const clPresets = st.presets?.cl || [];
+  const vol = useMemo(() => pairVolatility(st.pools, tokenX, tokenY), [st.pools, tokenX, tokenY]);
+  const volBps = vol.bps7d ?? vol.bps24h;
+  const suggestedId = suggestClPreset(clPresets, volBps);
+
+  const applyFeePreset = (p) => {
+    const f = presetFeeStrings(p);
+    setFeePreset(p.id);
+    setClPubPct(f.pub);
+    setClProtPct(f.prot);
+    setClPaidPct(f.paid);
+    setClCompoundPct(f.compound);
+    const depth = presetDepth(p.offsetRange);
+    if (depth) {
+      setClPreset(null);
+      setPresetDepthSel(depth);
+    }
+  };
+
+  // The default preset once the client's presets arrive
   useEffect(() => {
-    if (!(spot > 0) || !clPreset) return;
-    const pr = CL_PRESETS.find((x) => x[0] === clPreset);
-    if (!pr) return;
-    setClMinStr(String(Number((spot * pr[2]).toPrecision(5))));
-    setClMaxStr(String(Number((spot * pr[3]).toPrecision(5))));
-  }, [spot, clPreset, tokenX, tokenY]);
+    if (presetsApplied.current || !clPresets.length) return;
+    presetsApplied.current = true;
+    const d = defaultPreset(clPresets);
+    if (d) applyFeePreset(d);
+  }, [clPresets.length]);
+
+  // Seed Min / Max inputs whenever spot loads, pair changes, or a range or fee preset is clicked
+  useEffect(() => {
+    if (!(spot > 0)) return;
+    if (clPreset) {
+      const pr = CL_PRESETS.find((x) => x[0] === clPreset);
+      if (!pr) return;
+      setClMinStr(String(Number((spot * pr[2]).toPrecision(5))));
+      setClMaxStr(String(Number((spot * pr[3]).toPrecision(5))));
+    } else if (presetDepthSel) {
+      const r = rangeForDepth(spot, presetDepthSel);
+      if (!r) return;
+      setClMinStr(String(Number(r.min.toPrecision(5))));
+      setClMaxStr(String(Number(r.max.toPrecision(5))));
+    }
+  }, [spot, clPreset, presetDepthSel, tokenX, tokenY]);
 
   const clMin = parseFloat(clMinStr) || 0;
   const clMax = parseFloat(clMaxStr) || 0;
+  const depth = rangeDepth(clMin, clMax);
+  const pubBpsNow = Math.round((parseFloat(clPubPct) || 0) * 100);
+  const protBpsNow = Math.round((parseFloat(clProtPct) || 0) * 100);
+  const warnings = guardrails({
+    cl: true,
+    depth,
+    volBps,
+    pubBps: pubBpsNow,
+    protBps: protBpsNow,
+    litPair: tokenX === st.litTokenId || tokenY === st.litTokenId,
+    rawPerErg: rawUnitsPerErg(tokenX, spot, decY),
+    tickerY: tokY.ticker,
+  });
 
   // Report live price band back up so PriceChart renders the range band overlay
   useEffect(() => {
@@ -142,7 +199,7 @@ export default function CLMintCard({
     if (picking === 'x') onPairChange(id, id === tokenY ? tokenX : tokenY);
     else onPairChange(id === tokenX ? tokenY : tokenX, id);
     setPicking(null);
-    setClPreset('wide');
+    if (!presetDepthSel) setClPreset('wide');
     setAmtXStr('');
     setAmtYStr('');
     setErr(null);
@@ -153,8 +210,8 @@ export default function CLMintCard({
     setBusy('fund');
     setErr(null);
     try {
-      const pubBps = Math.max(10, Math.min(500, Math.round((parseFloat(clPubPct) || 1) * 100)));
-      const protBps = Math.max(0, Math.min(pubBps, Math.round((parseFloat(clProtPct) || 0.45) * 100)));
+      const pubBps = Math.max(10, Math.min(500, Math.round((parseFloat(clPubPct) || 3) * 100)));
+      const protBps = Math.max(0, Math.min(pubBps, Math.round((parseFloat(clProtPct) || 0.3) * 100)));
       const paidRaw = parseFloat(clPaidPct);
       const paidBps = Math.max(0, Math.min(protBps, Math.round((Number.isFinite(paidRaw) ? paidRaw : 0.15) * 100)));
       const compBps = Math.max(0, Math.min(10000, Math.round((parseFloat(clCompoundPct) || 0) * 100)));
@@ -321,6 +378,15 @@ export default function CLMintCard({
         </div>
       )}
 
+      <PresetPicker
+        kind="cl"
+        presets={clPresets}
+        value={feePreset}
+        onPick={applyFeePreset}
+        suggestedId={suggestedId}
+        vol={vol}
+      />
+
       <div className={s.formField}>
         <span className={s.popLabel}>Price range ({tokY.ticker} per {tokX.ticker})</span>
         <Seg
@@ -328,7 +394,10 @@ export default function CLMintCard({
           className={`${s.segFull} ${s.rangePresets}`}
           options={CL_PRESETS.map(([id, label]) => [id, label])}
           value={clPreset}
-          onChange={setClPreset}
+          onChange={(v) => {
+            setPresetDepthSel(null);
+            setClPreset(v);
+          }}
         />
       </div>
 
@@ -342,6 +411,7 @@ export default function CLMintCard({
             value={clMinStr}
             onChange={(e) => {
               setClPreset(null);
+              setPresetDepthSel(null);
               setClMinStr(e.target.value.replace(/[^0-9.]/g, ''));
             }}
           />
@@ -355,11 +425,17 @@ export default function CLMintCard({
             value={clMaxStr}
             onChange={(e) => {
               setClPreset(null);
+              setPresetDepthSel(null);
               setClMaxStr(e.target.value.replace(/[^0-9.]/g, ''));
             }}
           />
         </div>
       </div>
+      {depth >= 1 && (
+        <small className={s.fieldHint}>
+          About {depth >= 10 ? Math.round(depth) : depth.toFixed(1)}× the depth of a full-range pool with the same funds.
+        </small>
+      )}
 
       {needsX && (
         <div className={`${s.field} ${s.fieldPay} ${shortX ? s.fieldBad : ''}`}>
@@ -424,19 +500,51 @@ export default function CLMintCard({
       <div className={s.twoCols}>
         <div className={s.formField}>
           <label htmlFor="cl-prot" className={s.popLabel}>Protected fee %</label>
-          <input id="cl-prot" className={s.textIn} value={clProtPct} onChange={(e) => setClProtPct(e.target.value)} />
+          <input
+            id="cl-prot"
+            className={s.textIn}
+            value={clProtPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setClProtPct(e.target.value);
+            }}
+          />
         </div>
         <div className={s.formField}>
           <label htmlFor="cl-pub" className={s.popLabel}>Public fee % (0.10–5.00)</label>
-          <input id="cl-pub" className={s.textIn} value={clPubPct} onChange={(e) => setClPubPct(e.target.value)} />
+          <input
+            id="cl-pub"
+            className={s.textIn}
+            value={clPubPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setClPubPct(e.target.value);
+            }}
+          />
         </div>
         <div className={s.formField}>
           <label htmlFor="cl-paid" className={s.popLabel}>Paid-out % (≤ prot)</label>
-          <input id="cl-paid" className={s.textIn} value={clPaidPct} onChange={(e) => setClPaidPct(e.target.value)} />
+          <input
+            id="cl-paid"
+            className={s.textIn}
+            value={clPaidPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setClPaidPct(e.target.value);
+            }}
+          />
         </div>
         <div className={s.formField}>
           <label htmlFor="cl-comp" className={s.popLabel}>Compound share %</label>
-          <input id="cl-comp" className={s.textIn} value={clCompoundPct} onChange={(e) => setClCompoundPct(e.target.value)} />
+          <input
+            id="cl-comp"
+            className={s.textIn}
+            value={clCompoundPct}
+            onChange={(e) => {
+              setFeePreset(null);
+              setClCompoundPct(e.target.value);
+            }}
+          />
         </div>
       </div>
 
@@ -451,6 +559,8 @@ export default function CLMintCard({
           onChange={(e) => setClName(e.target.value)}
         />
       </div>
+
+      <Guardrails items={warnings} />
 
       {clCalc?.ready && (
         <dl className={s.rows}>

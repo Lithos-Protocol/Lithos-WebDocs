@@ -13,6 +13,7 @@ import {
 import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, PairIcons, Pager, Tag, useDismiss, usePaged } from './ui';
+import { EdgeAlert, EdgeTag, RiskRows } from './risk';
 import {
   PROVISION_REFRESH_AGE_BLOCKS,
   REFRESH_AGE_BLOCKS,
@@ -580,7 +581,7 @@ function PositionsView({ st }) {
                         {fmtBps(protBps)} / {fmtBps(pubBps, 0)} · {shortId(pos.positionId, 6, 4)}
                       </small>
                     </div>
-                    <Tag tone={pos.inRange ? 'good' : 'warn'}>{pos.inRange ? 'In range' : 'Out of range'}</Tag>
+                    <EdgeTag pos={pos} />
                     <CardMenu
                       items={[
                         {
@@ -617,6 +618,7 @@ function PositionsView({ st }) {
                   </div>
 
                   <RangeBar min={pos.minPrice} max={pos.maxPrice} current={pos.currentPrice} inRange={pos.inRange} />
+                  <EdgeAlert pos={pos} onConfigure={() => setCfgPos(pos)} onResize={() => setResizePos(pos)} />
 
                   <dl className={s.rows}>
                     {aprVal != null && (
@@ -637,6 +639,7 @@ function PositionsView({ st }) {
                         {fmtRaw(pos.pendingX, decimalsOf(tx))} {tx.ticker} · {fmtRaw(pos.pendingY, decimalsOf(ty))} {ty.ticker}
                       </dd>
                     </div>
+                    <RiskRows pos={pos} st={st} />
                   </dl>
 
                   <div className={s.posFoot}>

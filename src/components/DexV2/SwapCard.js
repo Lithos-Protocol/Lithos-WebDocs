@@ -3,6 +3,7 @@ import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, Modal, Seg, TokenIcon } from './ui';
 import { ReviewModal, TokenModal } from './Overlays';
+import { RouteCompare, RoutingFeeNote } from './RouteCompare';
 import {
   DEFAULT_LIMIT_EXPIRY_BLOCKS,
   DEFAULT_LIMIT_FILLS,
@@ -26,6 +27,8 @@ import {
   rawToInputStr,
   shortId,
   toNum,
+  routeVolatility,
+  VOL_ELEVATED_BPS,
 } from './math';
 import s from './dexv2.module.css';
 
@@ -119,6 +122,15 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
     [0.001, 0.005, 0.01].includes(cfg.slippage) ? '' : String(+(cfg.slippage * 100).toFixed(2)),
   );
   const set = (k, v) => onChange({ ...cfg, [k]: v });
+  const recFallback = Math.max(1, Math.round(st.recommendedFallbackBlocks || 30));
+  const fallbackOptions = [
+    [0, 'Never'],
+    [recFallback, `Suggested ${blocksToTime(recFallback)}`],
+    ...[
+      [30, '1 hour'],
+      [180, '6 hours'],
+    ].filter(([b]) => b !== recFallback),
+  ];
 
   return (
     <Modal
@@ -244,19 +256,16 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
             <Seg
               label="Public fallback"
               className={s.segFull}
-              options={[
-                [0, 'Never'],
-                [30, '1 hour'],
-                [180, '6 hours'],
-              ]}
+              options={fallbackOptions}
               value={cfg.fallback}
               onChange={(v) => set('fallback', v)}
             />
-            {cfg.fallback > 0 && (
-              <p className={s.popNote}>
-                Adds the {fmtNanoErg(st.params.publicExecFeeErg)} ERG public fee to single-pair protected orders.
-              </p>
-            )}
+            <p className={s.popNote}>
+              {cfg.fallback > 0
+                ? `Adds the ${fmtNanoErg(st.params.publicExecFeeErg)} ERG public fee to single-pair protected orders. `
+                : ''}
+              Suggested is about three times the recent wait for a Lithos block.
+            </p>
           </div>
           <label className={s.switchRow}>
             <span>
@@ -388,6 +397,11 @@ function RouteDropdown({ quote, open, onToggle, st }) {
           <Icon name="route" size={13} />
           <span>Route</span>
           <strong>{quote.routeSummary}</strong>
+          {quote.routingFeeBps != null && (
+            <em className={s.routeFeeChip} title="Routing fee">
+              {fmtBps(quote.routingFeeBps)}
+            </em>
+          )}
         </span>
         <Icon name="down" size={14} className={s.routeChev} />
       </button>
@@ -514,12 +528,8 @@ function RouteDropdown({ quote, open, onToggle, st }) {
               </div>
             ) : null}
 
-            {quote.routeSavingRaw > 0n && (
-              <p className={s.routeSaving}>
-                Routing saves ~{fmtRaw(quote.routeSavingRaw, decimalsOf(tokOut))} {tokOut.ticker} over a single pool (
-                {Math.round(st.params.routedTraderBps / 100)}% passed to you).
-              </p>
-            )}
+            <RoutingFeeNote quote={quote} st={st} />
+            <RouteCompare quote={quote} st={st} />
 
             {Array.isArray(quote.expectedExcess) && quote.expectedExcess.length > 0 && (
               <p className={s.popNote}>
@@ -966,7 +976,6 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
             venues: legs.map((l) => l.poolId),
             routeKind: 'direct',
             routeSummary,
-            routeSavingRaw: 0n,
           };
         }
 
@@ -996,7 +1005,9 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
             : `${hops.length} hops ${viaStr}`;
 
           // Effective execution fee paid at settlement vs upfront funded tiers
-          const estTiers = BigInt(chainPlan.chain?.estimatedFeeTiers || 1) + (isSplit ? 1n : 0n);
+          const estTiers = BigInt(
+            chainPlan.feeTiers ?? Number(chainPlan.chain?.estimatedFeeTiers || 1) + (isSplit ? 1 : 0),
+          );
           const fundedTiers = Number(chainPlan.chain?.fundedFeeTiers || hops.length || 2) + (isSplit ? 1 : 0);
           const execErgPerTier = big(chainPlan.lithosExecFeeErg ?? st.params.minLithosFeeErg);
           const execLitPerTier = big(chainPlan.lithosExecFeeLit ?? 0);
@@ -1036,7 +1047,20 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
             chainExpectedOut: big(chainPlan.chain?.expectedFinalNet ?? 0),
             chainHops: hops,
             expectedExcess: chainPlan.chain?.expectedExcess || [],
-            routeSavingRaw: big(chainPlan.chain?.routeSaving ?? 0),
+            routingFeeBps:
+              chainPlan.chain?.effectiveTargetBps != null ? Number(chainPlan.chain.effectiveTargetBps) : null,
+            v2ShareBps: chainPlan.chain?.v2ShareBps != null ? Number(chainPlan.chain.v2ShareBps) : null,
+            routingCostRaw: big(chainPlan.chain?.routingCost ?? 0),
+            compare:
+              chainPlan.lithosNetOut != null
+                ? {
+                    lithosNetOut: big(chainPlan.lithosNetOut),
+                    bestDirectOut: chainPlan.bestDirectOut != null ? big(chainPlan.bestDirectOut) : null,
+                    manualTwoSwapOut: chainPlan.manualTwoSwapOut != null ? big(chainPlan.manualTwoSwapOut) : null,
+                    manualVia: chainPlan.manualTwoSwapVia ?? null,
+                  }
+                : null,
+            warnings: Array.isArray(chainPlan.warnings) ? chainPlan.warnings : [],
             rawChainPlan: chainPlan,
             venues: chainPlan.chain?.venues || [],
           };
@@ -1063,7 +1087,6 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
             venues: dirProt.venues || legs.map((l) => l.poolId),
             routeKind: 'direct',
             routeSummary,
-            routeSavingRaw: 0n,
           };
         }
 
@@ -1109,13 +1132,19 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
     reviewOpen,
   ]);
 
+  // The trade's worth in ERG at the pools' midpoints; 0 when no pool prices the input.
+  const tradeErg = debRaw > 0n ? (tin === 'ERG' ? toNum(debRaw, 9) : toNum(debRaw, decIn) * (tokIn.erg || 0)) : 0;
+  const smallSwapErg = toNum(st.smallSwapPublicNano, 9);
+
   // Best mode: the most output left after execution fees, valued in ERG at the pools' midpoints.
+  // A single-pair swap under the small-swap threshold defaults to public, so it need not wait.
   const bestCalc = useMemo(() => {
     const { pub, prot } = quoteState;
-    if (cfg.direct) return { mode: 'public', savingErg: 0 };
-    if (prot && !pub) return { mode: 'protected', savingErg: 0 };
-    if (pub && !prot) return { mode: 'public', savingErg: 0 };
-    if (!pub || !prot) return { mode: 'protected', savingErg: 0 };
+    const only = (m) => ({ mode: m, savingErg: 0, defaultMode: m, small: false });
+    if (cfg.direct) return only('public');
+    if (prot && !pub) return only('protected');
+    if (pub && !prot) return only('public');
+    if (!pub || !prot) return only('protected');
 
     const outErg = tokOut.erg || 0;
     const netOf = (q) => {
@@ -1124,12 +1153,14 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
       return outErg > 0 ? out * outErg - fees : out;
     };
     const diff = netOf(prot) - netOf(pub);
-    return { mode: diff >= 0 ? 'protected' : 'public', savingErg: outErg > 0 ? Math.abs(diff) : 0 };
-  }, [quoteState.pub, quoteState.prot, cfg.direct, tokOut.erg, decOut, litDec, litErg]);
+    const mode = diff >= 0 ? 'protected' : 'public';
+    const small = prot.routeKind === 'direct' && tradeErg > 0 && tradeErg < smallSwapErg;
+    return { mode, savingErg: outErg > 0 ? Math.abs(diff) : 0, defaultMode: small ? 'public' : mode, small };
+  }, [quoteState.pub, quoteState.prot, cfg.direct, tokOut.erg, decOut, litDec, litErg, tradeErg, smallSwapErg]);
 
   const protDisabled = cfg.direct;
   const pubDisabled = !hasDirectPool;
-  const mode = protDisabled ? 'public' : pubDisabled ? 'protected' : pickedMode ?? bestCalc.mode;
+  const mode = protDisabled ? 'public' : pubDisabled ? 'protected' : pickedMode ?? bestCalc.defaultMode;
 
   const activeQuote =
     tradeKind === 'limit'
@@ -1313,8 +1344,9 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
     const mult = tradeKind === 'twap' ? twap.chunks : 1;
     const execErg =
       (toNum(activeQuote.execErgNano ?? 0n, 9) + toNum(activeQuote.execLitRaw ?? 0n, litDec) * litErg) * mult;
-    return poolFeeErg + execErg;
-  }, [live, activeQuote, tokIn.erg, decIn, litDec, litErg, tradeKind, twap.chunks]);
+    const routingErg = toNum(activeQuote.routingCostRaw ?? 0n, decOut) * (tokOut.erg || 0);
+    return poolFeeErg + execErg + routingErg;
+  }, [live, activeQuote, tokIn.erg, decIn, tokOut.erg, decOut, litDec, litErg, tradeKind, twap.chunks]);
 
   // Execute trade against real LithosDex V2 API!
   const handleConfirm = async () => {
@@ -1591,6 +1623,7 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
         ? fmtRaw(activeQuote.amountOutRaw, decOut)
         : '';
 
+  // [what happens, the cost against the other mode, its tone]
   const execSentence = (() => {
     if (cfg.direct) return null;
     const waitHint = st.avgLithosWaitBlocks > 0 ? ` · ${blocksToTime(st.avgLithosWaitBlocks)} wait` : '';
@@ -1598,18 +1631,57 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
       mode === 'protected'
         ? `One price per pair${waitHint}.`
         : 'Public fill from the next block.';
-    if (!live || pubDisabled || bestCalc.savingErg < 0.0005) return [what, null];
+    if (!live || pubDisabled) return [what, null];
+    if (bestCalc.small && mode === 'public' && bestCalc.mode === 'protected') {
+      return [
+        what,
+        `Public by default under ${fmtErg(smallSwapErg)} ERG${
+          bestCalc.savingErg >= 0.0005 ? `; Protected pays ≈${fmtErg(bestCalc.savingErg)} ERG more after a wait` : ''
+        }.`,
+        'plain',
+      ];
+    }
+    if (bestCalc.savingErg < 0.0005) return [what, null];
     if (mode === bestCalc.mode) {
       return [
         what,
         `≈${fmtErg(bestCalc.savingErg)} ERG less than ${mode === 'protected' ? 'Public' : 'Protected'}.`,
+        'good',
       ];
     }
     return [
       what,
       `≈${fmtErg(bestCalc.savingErg)} ERG more than ${bestCalc.mode === 'protected' ? 'Protected' : 'Public'}.`,
+      'warn',
     ];
   })();
+
+  // A protected order waits for a Lithos block; on a volatile pair or with few Lithos blocks, say so.
+  const routeVenues = live && activeQuote.venues?.length ? activeQuote.venues : directPools.map((p) => p.poolId);
+  const volBps = routeVolatility(st.pools, routeVenues);
+  const lowShare = st.lithosBlockShare > 0 && st.lithosBlockShare < 0.25;
+  const waitCaution =
+    tradeKind === 'swap' && mode === 'protected' && live && !cfg.direct &&
+    ((volBps != null && volBps >= VOL_ELEVATED_BPS) || lowShare)
+      ? [
+          st.lithosBlockShare > 0
+            ? `Lithos blocks are ${Math.round(st.lithosBlockShare * 100)}% of blocks now${
+                st.avgLithosWaitBlocks > 0 ? `, about one every ${blocksToTime(st.avgLithosWaitBlocks).replace('~', '')}` : ''
+              }.`
+            : '',
+          volBps != null && volBps >= VOL_ELEVATED_BPS ? `This pair moves about ${fmtBps(volBps, 1)} a day.` : '',
+          'The price can move more than the fee you save while the order waits.',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : null;
+
+  // Large or high-impact single-pair swaps can be split across Lithos blocks instead.
+  const impactBpsNow = live ? activeQuote.priceImpactBps : null;
+  const suggestTwap =
+    tradeKind === 'swap' && live && hasDirectPool && !cfg.direct &&
+    (tradeErg >= 100 || (impactBpsNow != null && impactBpsNow > 300));
+  const chainWarnings = tradeKind === 'swap' && mode === 'protected' && live ? activeQuote.warnings || [] : [];
 
   const impactFrac = live && activeQuote.priceImpactBps != null ? activeQuote.priceImpactBps / 10000 : null;
   const singletonOffline = st.connected && !st.singletonOnline;
@@ -2037,10 +2109,37 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
                 <Icon name={mode === 'protected' ? 'cube' : 'clock'} size={14} />
                 <span>
                   {execSentence[0]}{' '}
-                  {execSentence[1] && <b className={mode === bestCalc.mode ? s.good : s.warn}>{execSentence[1]}</b>}
+                  {execSentence[1] && (
+                    <b className={execSentence[2] === 'good' ? s.good : execSentence[2] === 'warn' ? s.warn : ''}>
+                      {execSentence[1]}
+                    </b>
+                  )}
                 </span>
               </p>
             )
+          )}
+          {waitCaution && (
+            <p className={s.cautionNote}>
+              <Icon name="clock" size={14} />
+              <span>{waitCaution}</span>
+            </p>
+          )}
+          {chainWarnings.map((w) => (
+            <p key={w} className={s.cautionNote}>
+              <Icon name="alert" size={14} />
+              <span>{w}</span>
+            </p>
+          ))}
+          {suggestTwap && (
+            <p className={s.hintNote}>
+              <Icon name="stream" size={14} />
+              <span>
+                {tradeErg >= 100 ? 'A large order.' : 'High price impact.'} TWAP splits it across Lithos blocks.{' '}
+                <button type="button" className={s.inlineLink} onClick={() => setTradeKind('twap')}>
+                  Use TWAP
+                </button>
+              </span>
+            </p>
           )}
         </>
       )}
@@ -2128,8 +2227,22 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
                 )}
                 {activeQuote.effectiveFeeBps != null && (
                   <div>
-                    <dt>Pool fee</dt>
+                    <dt>{activeQuote.routingFeeBps != null ? 'Pool fees' : 'Pool fee'}</dt>
                     <dd>{fmtBps(activeQuote.effectiveFeeBps)}</dd>
+                  </div>
+                )}
+                {activeQuote.routingFeeBps != null && (
+                  <div>
+                    <dt>Routing fee</dt>
+                    <dd>
+                      {fmtBps(activeQuote.routingFeeBps)}
+                      {activeQuote.routingCostRaw > 0n && (
+                        <small>
+                          {' '}
+                          · {fmtRaw(activeQuote.routingCostRaw, decOut)} {tokOut.ticker}
+                        </small>
+                      )}
+                    </dd>
                   </div>
                 )}
                 <div>

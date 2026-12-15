@@ -1,0 +1,33 @@
+---
+id: ld-2-orderrequest
+title: "LD2OrderRequest"
+description: "A V2 order. Raw amounts are decimal strings."
+sidebar_label: "LD2OrderRequest"
+hide_title: true
+hide_table_of_contents: true
+schema: true
+sample: {"tokenIn":"ERG","tokenOut":"string","amountIn":"1000000000","minOutput":"1900000000","maxDropBps":0,"expiryHeight":0,"protected":true,"publicFallbackHeight":0,"feeTier":"erg","lithosExecFeeErg":"string","lithosExecFeeLit":"string","publicExecFeeErg":"string","venues":["string"],"poolId":"string"}
+custom_edit_url: null
+---
+
+import Schema from "@theme/Schema";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"LD2OrderRequest"}
+>
+</Heading>
+
+
+
+A V2 order. Raw amounts are decimal strings.
+
+<Schema
+  schema={{"description":"A V2 order. Raw amounts are decimal strings.","type":"object","x-tags":"lithosdex","required":["tokenIn","amountIn","minOutput","expiryHeight"],"properties":{"tokenIn":{"type":"string","description":"Token sold, or `ERG`.","example":"ERG"},"tokenOut":{"type":"string","description":"Token bought, or `ERG`. LIT when selling ERG and left out."},"amountIn":{"type":"string","description":"Raw amount sold.","example":"1000000000"},"minOutput":{"type":"string","description":"Least raw amount the recipient accepts.","example":"1900000000"},"maxDropBps":{"type":"integer","format":"int64","description":"Largest drop from the previous block's price the order accepts, in basis points. Default 200."},"expiryHeight":{"type":"integer","description":"First height at which the order no longer fills and can be returned."},"protected":{"type":"boolean","description":"Fill only inside Lithos blocks' settlement batches. Default false."},"publicFallbackHeight":{"type":"integer","description":"Height from which anyone may fill the order outside a Lithos block. Defaults to the current height for a normal order and to never for a protected one.\n"},"feeTier":{"type":"string","enum":["erg","lit"],"description":"A protected order's Lithos fee tier. Default `erg`."},"lithosExecFeeErg":{"type":"string","description":"Lithos execution fee in nanoERG. Defaults to the tier's minimum."},"lithosExecFeeLit":{"type":"string","description":"Raw LIT fee, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%."},"publicExecFeeErg":{"type":"string","description":"A public executor's fee in nanoERG. 3000000 by default when the order has a fallback height."},"venues":{"type":"array","items":{"type":"string"},"description":"Pool NFTs the order may fill on. Every one must be listed in a block for it to fill there."},"poolId":{"type":"string","description":"One venue, instead of `venues`."}},"title":"LD2OrderRequest"}}
+  schemaType={"response"}
+>
+  
+</Schema>
+            

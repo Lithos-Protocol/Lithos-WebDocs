@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from 'react';
 import * as api from './api';
-import { DEFAULT_PARAMS, big, decimalsOf, poolSpotPrice, toNum } from './math';
+import { DEFAULT_PARAMS, SMALL_SWAP_PUBLIC_NANO, big, decimalsOf, poolSpotPrice, toNum } from './math';
 
 const MAINNET_LIT_ID = 'c1980d829988229516430a47a5eca376060b6ce859616db0936e78ab25cb6de7';
 // A just-placed order stays listed until the client's own list shows it, at most this long.
@@ -125,6 +125,8 @@ function parseParams(raw) {
     routedLpBps: Number(raw.routedLpBps ?? DEFAULT_PARAMS.routedLpBps),
     arbRebateBps: Number(raw.arbRebateBps ?? DEFAULT_PARAMS.arbRebateBps),
     chainExitFeeErg: big(raw.chainExitFeeErg ?? DEFAULT_PARAMS.chainExitFeeErg),
+    chainLegacyTargetBps: Number(raw.chainLegacyTargetBps ?? DEFAULT_PARAMS.chainLegacyTargetBps),
+    chainAllV2TargetBps: Number(raw.chainAllV2TargetBps ?? DEFAULT_PARAMS.chainAllV2TargetBps),
     minRentNanoErg: big(raw.minRentNanoErg ?? DEFAULT_PARAMS.minRentNanoErg),
     maxStreamChunks: Number(raw.maxStreamChunks ?? DEFAULT_PARAMS.maxStreamChunks),
   };
@@ -148,6 +150,9 @@ let snapshot = {
   litTierQuoteLit: 0n,
   avgLithosWaitBlocks: 0,
   lithosBlockShare: 0,
+  recommendedFallbackBlocks: 30,
+  smallSwapPublicNano: SMALL_SWAP_PUBLIC_NANO,
+  presets: { cl: [], fullRange: [] },
   pools: [],
   tokens: { ERG: { ...ERG_TOKEN } },
   wallet: null,
@@ -281,6 +286,19 @@ async function refresh({ quiet = false } = {}) {
       litTierQuoteLit,
       avgLithosWaitBlocks: Number(statusData?.avgLithosWaitBlocks || 0),
       lithosBlockShare: Number(statusData?.lithosBlockShare || 0),
+      recommendedFallbackBlocks:
+        Number(statusData?.recommendedFallbackBlocks) > 0
+          ? Number(statusData.recommendedFallbackBlocks)
+          : snapshot.recommendedFallbackBlocks,
+      smallSwapPublicNano: statusData?.smallSwapPublicThresholdErg
+        ? big(statusData.smallSwapPublicThresholdErg)
+        : snapshot.smallSwapPublicNano,
+      presets: {
+        cl: Array.isArray(statusData?.presets?.cl) ? statusData.presets.cl : snapshot.presets.cl,
+        fullRange: Array.isArray(statusData?.presets?.fullRange)
+          ? statusData.presets.fullRange
+          : snapshot.presets.fullRange,
+      },
       pools,
       tokens,
       wallet,

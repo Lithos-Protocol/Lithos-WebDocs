@@ -1,0 +1,33 @@
+---
+id: ld-2-limitrequest
+title: "LD2LimitRequest"
+description: "A V2 limit order. Raw amounts are decimal strings."
+sidebar_label: "LD2LimitRequest"
+hide_title: true
+hide_table_of_contents: true
+schema: true
+sample: {"tokenIn":"ERG","tokenOut":"string","amountIn":"24000000000","minOutput":"45000000000","minFill":"string","minInterval":0,"startHeight":0,"expiryHeight":0,"maxDropBps":0,"feeTier":"erg","lithosExecFeeErg":"string","lithosExecFeeLit":"string","venues":["string"]}
+custom_edit_url: null
+---
+
+import Schema from "@theme/Schema";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"LD2LimitRequest"}
+>
+</Heading>
+
+
+
+A V2 limit order. Raw amounts are decimal strings.
+
+<Schema
+  schema={{"description":"A V2 limit order. Raw amounts are decimal strings.","type":"object","x-tags":"lithosdex","required":["tokenIn","amountIn","minOutput"],"properties":{"tokenIn":{"type":"string","description":"Token sold, or `ERG`.","example":"ERG"},"tokenOut":{"type":"string","description":"Token bought, or `ERG`. LIT when selling ERG and left out."},"amountIn":{"type":"string","description":"Raw amount sold over all fills.","example":"24000000000"},"minOutput":{"type":"string","description":"Least raw amount the whole of `amountIn` buys. Every fill buys at least its share at this rate, rounded up.\n","example":"45000000000"},"minFill":{"type":"string","description":"Least raw amount a fill sells, unless it sells all that is left. Sets the most fills the order pays fees for, `ceil(amountIn / minFill)`. Buying ERG, a minimum fill must buy at least 1000000. Default a tenth of `amountIn`, rounded up.\n"},"minInterval":{"type":"integer","description":"Least blocks between two fills, at least 1. Default 1."},"startHeight":{"type":"integer","description":"First height a fill may happen at. Default the next block."},"expiryHeight":{"type":"integer","description":"First height at which nothing fills and the order can be returned. Default the start plus 21600 blocks."},"maxDropBps":{"type":"integer","format":"int64","description":"Largest drop from the previous block's price each fill accepts, in basis points. Default 200."},"feeTier":{"type":"string","enum":["erg","lit"],"description":"The Lithos fee tier each fill pays. Default `erg`."},"lithosExecFeeErg":{"type":"string","description":"Lithos execution fee per fill in nanoERG. Defaults to the tier's minimum."},"lithosExecFeeLit":{"type":"string","description":"Raw LIT fee per fill, `lit` tier only. Defaults to a quote at the ERG/LIT midpoint plus 4%."},"venues":{"type":"array","items":{"type":"string"},"description":"Pool NFTs each fill may fill on; every one must be listed in a block for a fill there. Default every full-range pool on the pair, and on ERG/LIT the V1 pool while settlements list it.\n"}},"title":"LD2LimitRequest"}}
+  schemaType={"response"}
+>
+  
+</Schema>
+            

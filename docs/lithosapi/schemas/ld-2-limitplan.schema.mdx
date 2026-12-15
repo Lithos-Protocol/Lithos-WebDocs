@@ -1,0 +1,33 @@
+---
+id: ld-2-limitplan
+title: "LD2LimitPlan"
+description: "A planned V2 limit order"
+sidebar_label: "LD2LimitPlan"
+hide_title: true
+hide_table_of_contents: true
+schema: true
+sample: {"executionHeight":0,"amountIn":"string","minOutput":"string","minFill":"string","maxFills":0,"minInterval":0,"startHeight":0,"expiryHeight":0,"maxDropBps":0,"lithosExecFeeErg":"string","lithosExecFeeLit":"string","estimatedOut":"string","fillsNow":true,"priceImpactBps":0,"effectiveFeeBps":0,"legs":[{}],"limitValue":"string","venues":["string"]}
+custom_edit_url: null
+---
+
+import Schema from "@theme/Schema";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"LD2LimitPlan"}
+>
+</Heading>
+
+
+
+A planned V2 limit order
+
+<Schema
+  schema={{"description":"A planned V2 limit order","type":"object","x-tags":"lithosdex","required":["executionHeight","amountIn","minOutput","minFill","maxFills","minInterval","startHeight","expiryHeight","maxDropBps","lithosExecFeeErg","lithosExecFeeLit","limitValue","venues"],"properties":{"executionHeight":{"type":"integer"},"amountIn":{"type":"string"},"minOutput":{"type":"string"},"minFill":{"type":"string"},"maxFills":{"type":"integer","format":"int64","description":"The most fills the order pays fees for, `ceil(amountIn / minFill)`."},"minInterval":{"type":"integer"},"startHeight":{"type":"integer"},"expiryHeight":{"type":"integer"},"maxDropBps":{"type":"integer","format":"int64"},"lithosExecFeeErg":{"type":"string","description":"Lithos execution fee per fill in nanoERG."},"lithosExecFeeLit":{"type":"string","description":"Raw LIT fee per fill, 0 for the ERG tier."},"estimatedOut":{"type":"string","nullable":true,"description":"Raw output the whole amount would buy at today's reserves. Null when no named venue can fill it."},"fillsNow":{"type":"boolean","nullable":true,"description":"Whether `estimatedOut` meets `minOutput`. Null with `estimatedOut`."},"priceImpactBps":{"type":"integer","nullable":true,"description":"The whole amount's shortfall from the pair's midpoint, net of the pool fee."},"effectiveFeeBps":{"type":"integer","nullable":true,"description":"The protected pool fee the whole amount pays, weighted over the pools it fills on."},"legs":{"type":"array","description":"The pools the whole amount's residual fills on, as for `/dex/v2/orders/check`.","items":{"type":"object"}},"limitValue":{"type":"string","description":"nanoERG the order box holds: the ERG sold when selling ERG, per possible fill its fee and, buying a token, a 0.001 ERG payout box; plus 0.001 ERG for the last fill's refund.\n"},"venues":{"type":"array","items":{"type":"string"}}},"title":"LD2LimitPlan"}}
+  schemaType={"response"}
+>
+  
+</Schema>
+            

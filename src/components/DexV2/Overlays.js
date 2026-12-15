@@ -17,6 +17,7 @@ import {
   shortId,
   toNum,
 } from './math';
+import { RouteCompare } from './RouteCompare';
 import s from './dexv2.module.css';
 
 function execText(execErgNano, execLitRaw, litDecimals = 9) {
@@ -374,8 +375,22 @@ export function ReviewModal({
         </div>
         {quote.effectiveFeeBps != null && (
           <div>
-            <dt>Pool fee</dt>
+            <dt>{quote.routingFeeBps != null ? 'Pool fees' : 'Pool fee'}</dt>
             <dd>{fmtBps(quote.effectiveFeeBps)}</dd>
+          </div>
+        )}
+        {quote.routingFeeBps != null && (
+          <div>
+            <dt>Routing fee</dt>
+            <dd>
+              {fmtBps(quote.routingFeeBps)}
+              {quote.routingCostRaw > 0n && (
+                <small>
+                  {' '}
+                  · {fmtRaw(quote.routingCostRaw, decimalsOf(tokOut))} {tokOut.ticker}
+                </small>
+              )}
+            </dd>
           </div>
         )}
         <div>
@@ -435,6 +450,13 @@ export function ReviewModal({
           </div>
         )}
       </dl>
+
+      {prot && !isTwap && !isLimit && (quote.warnings || []).map((w) => (
+        <Callout key={w} tone="warn" icon="alert">
+          {w}
+        </Callout>
+      ))}
+      {prot && !isTwap && !isLimit && <RouteCompare quote={quote} st={st} />}
 
       <p className={s.reviewNote}>
         <Icon name="info" size={13} />

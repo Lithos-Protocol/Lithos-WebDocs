@@ -31,9 +31,95 @@ export const DEFAULT_PARAMS = {
   routedLpBps: 1500,
   arbRebateBps: 5000,
   chainExitFeeErg: 22_000_000n,
+  chainLegacyTargetBps: 10,
+  chainAllV2TargetBps: 40,
   minRentNanoErg: MIN_RENT_NANO,
   maxStreamChunks: 720,
 };
+
+/** Trades worth less than this many nanoERG default to public execution. */
+export const SMALL_SWAP_PUBLIC_NANO = 5_000_000_000n;
+/** Under this many raw tokens per ERG, small swaps round coarsely. */
+export const COARSE_RAW_UNITS_PER_ERG = 1000;
+/** Protected fees from this to `CL_PROT_MAX_BPS` clear beside other pools and can cross orders. */
+export const CL_PROT_MIN_BPS = 21;
+export const CL_PROT_MAX_BPS = 100;
+/** Daily volatility bands, in bps: at or under STABLE a pair is quiet, at or over VOLATILE it is volatile. */
+export const VOL_STABLE_BPS = 80;
+export const VOL_ELEVATED_BPS = 200;
+export const VOL_VOLATILE_BPS = 350;
+/** A range deeper than this many times a full-range pool is narrow. */
+export const NARROW_DEPTH = 20;
+
+/**
+ * How many times deeper a range is than a full-range pool holding the same capital, at the middle of
+ * the range: 1 / (√r − 1), where r = √(max / min). ±5% gives about 40, ±20% about 8, ±50% about 4.
+ */
+export function rangeDepth(pMin, pMax) {
+  if (!(pMin > 0) || !(pMax > pMin)) return 0;
+  const r = Math.sqrt(pMax / pMin);
+  const k = 1 / (Math.sqrt(r) - 1);
+  return Number.isFinite(k) && k > 0 ? k : 0;
+}
+
+/** A range around `spot` `depth` times deeper than full range: spot / r to spot × r, r = (1 + 1/depth)². */
+export function rangeForDepth(spot, depth) {
+  if (!(spot > 0) || !(depth > 0)) return null;
+  const r = (1 + 1 / depth) ** 2;
+  return { min: spot / r, max: spot * r };
+}
+
+/** Geometric middle of a preset's "4x-8x" depth band, or null. */
+export function presetDepth(offsetRange) {
+  const nums = String(offsetRange || '').match(/[\d.]+/g)?.map(Number).filter((n) => n > 0) || [];
+  if (!nums.length) return null;
+  return nums.length === 1 ? nums[0] : Math.sqrt(nums[0] * nums[nums.length - 1]);
+}
+
+/** "4x-8x" -> "4×–8×". */
+export function fmtDepthBand(offsetRange) {
+  return String(offsetRange || '').replace(/x/gi, '×').replace(/-/g, '–');
+}
+
+/** The pair's daily realized volatility in bps over 7 days and 24 hours, from the deepest pool with a reading. */
+export function pairVolatility(pools, a, b) {
+  const onPair = (pools || []).filter(
+    (p) => (p.tokenX === a && p.tokenY === b) || (p.tokenX === b && p.tokenY === a),
+  );
+  onPair.sort((p, q) => Number(big(q.realX) - big(p.realX)));
+  const pick = (k) => {
+    const hit = onPair.find((p) => Number.isFinite(Number(p[k])) && p[k] != null);
+    return hit ? Number(hit[k]) : null;
+  };
+  return { bps7d: pick('volatility7dBps'), bps24h: pick('volatility24hBps') };
+}
+
+/** The highest daily volatility, in bps, across the pools a route names; null with no reading. */
+export function routeVolatility(pools, venueIds) {
+  const ids = new Set(venueIds || []);
+  let worst = null;
+  for (const p of pools || []) {
+    if (!ids.has(p.poolId)) continue;
+    for (const k of ['volatility7dBps', 'volatility24hBps']) {
+      const v = p[k];
+      if (v != null && Number.isFinite(Number(v)) && (worst == null || Number(v) > worst)) worst = Number(v);
+    }
+  }
+  return worst;
+}
+
+/** Most of a routed chain's fee liquidity providers can be paid, in bps of its output. */
+export function routingLpMaxBps(params) {
+  const lo = Number(params?.chainLegacyTargetBps ?? DEFAULT_PARAMS.chainLegacyTargetBps);
+  const hi = Number(params?.chainAllV2TargetBps ?? DEFAULT_PARAMS.chainAllV2TargetBps);
+  return Math.max(0, Math.min(hi - lo, hi / 2));
+}
+
+/** Raw tokenY per ERG at a display price (Y per ERG), or null when X is not ERG. */
+export function rawUnitsPerErg(tokenX, priceYPerX, decY) {
+  if (tokenX !== 'ERG' || !(priceYPerX > 0)) return null;
+  return priceYPerX * 10 ** Math.max(0, decY);
+}
 
 export function big(v) {
   if (typeof v === 'bigint') return v;

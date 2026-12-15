@@ -4,7 +4,20 @@ import { useHistory } from '@docusaurus/router';
 import { useBaseUrlUtils } from '@docusaurus/useBaseUrl';
 import Shell, { V2_ROOT } from './Shell';
 import { Callout, Icon, PairIcons, Pager, Seg, Tag, usePaged } from './ui';
-import { fmtApr, fmtBps, fmtCompact, fmtPct, poolApr, poolFees, poolLiquidityErg, shortId, toNum } from './math';
+import {
+  VOL_STABLE_BPS,
+  VOL_VOLATILE_BPS,
+  fmtApr,
+  fmtBps,
+  fmtCompact,
+  fmtPct,
+  poolApr,
+  poolFees,
+  poolLiquidityErg,
+  routingLpMaxBps,
+  shortId,
+  toNum,
+} from './math';
 import s from './dexv2.module.css';
 
 function PoolsView({ st }) {
@@ -57,6 +70,11 @@ function PoolsView({ st }) {
         <div>
           <h1>Liquidity pools</h1>
           <p>Compare trading volume, fees and returns across V2 pools.</p>
+          <p className={s.pageSub}>
+            Trades routed through several pools pay {fmtBps(st.params.chainLegacyTargetBps)} to{' '}
+            {fmtBps(st.params.chainAllV2TargetBps)} of their output, more as V2 pools fill more of the route. V2 pools
+            on the route earn up to {fmtBps(routingLpMaxBps(st.params))} of it.
+          </p>
         </div>
         <div className={s.pageActions}>
           <Link to={`${V2_ROOT}/create`} className={s.primaryLinkBtn}>
@@ -105,6 +123,7 @@ function PoolsView({ st }) {
                 <th className={s.numCol}>Liquidity</th>
                 <th className={s.numCol}>24h volume</th>
                 <th className={s.numCol} title="Annualized 24h pool fees divided by active liquidity">Est. APR</th>
+                <th className={s.numCol} title="Daily realized price volatility over the last 7 days">Daily move</th>
                 <th className={s.numCol}>Protected / Public</th>
                 <th className={s.numCol}>Your share</th>
                 <th aria-label="Open" />
@@ -150,6 +169,24 @@ function PoolsView({ st }) {
                       )}
                     </td>
                     <td className={s.numCol}>
+                      {p.volatility7dBps != null || p.volatility24hBps != null ? (
+                        (() => {
+                          const v = Number(p.volatility7dBps ?? p.volatility24hBps);
+                          const tone = v >= VOL_VOLATILE_BPS ? s.warn : v <= VOL_STABLE_BPS ? s.good : '';
+                          return (
+                            <span className={s.cellStack}>
+                              <span className={tone}>{fmtBps(v)}</span>
+                              {p.kind === 'CL' && p.timeInRangePct != null && (
+                                <small>{fmtPct(Number(p.timeInRangePct) / 100, 0)} in range</small>
+                              )}
+                            </span>
+                          );
+                        })()
+                      ) : (
+                        <span className={s.dimText}>—</span>
+                      )}
+                    </td>
+                    <td className={s.numCol}>
                       <span className={s.feeProt} title="Protected fee"><Icon name="shieldCheck" size={13} /> {fmtBps(fees.protectedBps)}</span>
                       <span className={s.dimSlash}> / </span>
                       <span>{fmtBps(fees.publicBps)}</span>
@@ -176,7 +213,7 @@ function PoolsView({ st }) {
               })}
               {!rows.length && (
                 <tr>
-                  <td colSpan={8} className={s.tableEmpty}>
+                  <td colSpan={9} className={s.tableEmpty}>
                     {st.loading ? 'Loading V2 pools…' : 'No pools match this filter.'}
                   </td>
                 </tr>

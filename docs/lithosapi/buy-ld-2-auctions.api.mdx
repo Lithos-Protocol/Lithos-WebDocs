@@ -1,0 +1,72 @@
+---
+id: buy-ld-2-auctions
+title: "Buy rollup fee auctions"
+description: "Buy the named auctions in one transaction, paying their price into the rollup's fee box and taking their tokens into this wallet. Refused when they now cost more than `maxCostNanoErg`."
+sidebar_label: "Buy rollup fee auctions"
+hide_title: true
+hide_table_of_contents: true
+api: eJztVkuP2zYQ/isDXnpRbHfbHqKb9wF00aRdJJuTY9RjamwxS5EKH7tWDf33YkjJXsfboOmpBeqDbVHz4sw338xeVOSlU21Q1ohSXMYOQk1gsKEKMEo+96AMWEMQHBqP6ayAFjtltiytHLROSQJlgk3qzmod2+88bIhgbXeApoKAD0eFYB8oGU4aysMTak1hAu9oEz1V8FSTYdkOjH0CaX2AxjqCUKOBVYO7K+vDr2jsjduuJh+NKIRtySEHd1uJUqxj9+b6Yj5cQRTCk4xOhU6Ui72Yt+oX6uYx1KJcLPtlIQJuvSgXQqtQW1/RTiwL4ehzJB8ubdWJcp8elaNKlMFFKoS0JpAJ/ArbViuZ3E8/eU7mXnhZU4P8L3QtiVLY9SeSQRTPDC3E2u5uKw7w9FLsvnV8p6DIs5FB8GgOncNOFEIFap6f++CU2Yq+P7P5ggx/OCDfWuOzo4vZjH9OoXFfE8ia5AOXVW2jI19Aq6OHVdjdVqsCVjYGaRtapXKvWuxsDJcc9Goi/nGycnw/zn44D+mt8p4hZR08OWu2gK36/YG6b3F2avHGOetgTAZsnG1gfncriq9WkFgrnSHbL0RFAZU+r2AWPF5RmUBbcknjPAxpKxKFoB02rSZR/jSb9QcnZ5V82UZD3uOWgHatRmWGBoRsBOwmPY3xHzyJWxPIGdTgyT2SGyT6w81e8G6i1rhm7dwbp9FcJz2qsiV4/pLLG1RIfuetusmuhqq/fhmIB2b6G+RQMD6Yvmr0gAaikdZslGOG8y2Z6pvA+T9e/rV4YbqjUFtm/9Z6znqLTPBiWtFu+ngxHWEzXccuTQQO1qeBEJ0WpahDaMvpVFuJurY+lK9ns9lZqt6kEQFXWpEJqd48QMb58p6xkuv3fMp8CZ15q+CBOsAYauvUHwlwkGbfuoPsYgIM9hp9nVOvfFJpog+wJmg1Sqp4Onc2cv3NRm0LiKYiB6s8yCaYYvgZfb3K5iraYNQBHlFHAuVhVZPWdhii42hJWlwmbIbngVkVB18TVuRSKbhF3h3H5M2IieO8WoxFX57Po8McYsMb+0Ka7m7h2srYkAk5RRvrEgqHKshUhQm8tRVpnxL40dTkCNAlHJMMVEGwnDFpjVeeOx1QOuuZEDqwoSYHiuM+uPEj2E/dpBwxaHJ0309mE8bHiMdzZGRqQZmo5QgyX06nWxXquJ5I20yz3qs7Z4OVVqfEMoQbTJ07FIG3s7xapcUKj7vNSc72Rzb7by90AxYD7cI00RHDJOVwP3T2QvCiVojHC1GIZ/ng/l4WgluYhfb7NXr64HTf8/HnSI7XwGUhHtGpzEKLZV+MuGZCYLSX4ipn8tU9h8LiOuZ2+GJG9MWoMZeS2vBV2eUzorr77f09BzxsmA1zeCkcPvF8wCdRirTZ5ovxCspne6HRbCNuWTbbZMTgQDTHHs4tO/zhW42vTHcS4djc+Qr8zRd6UXi/z9zQ9wf5/OovNYakjtJcxmXf938CQl9bOQ==
+sidebar_class_name: "post api-method"
+info_path: docs/lithosapi/lithos-client-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"Buy rollup fee auctions"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"post"}
+  path={"/dex/v2/auctions/buy"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+Buy the named auctions in one transaction, paying their price into the rollup's fee box and taking their tokens into this wallet. Refused when they now cost more than `maxCostNanoErg`.
+
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+  children={"Request"}
+>
+</Heading>
+
+<ParamsDetails
+  parameters={undefined}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  title={"Body"}
+  body={{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["boxIds","maxCostNanoErg"],"properties":{"boxIds":{"type":"array","items":{"type":"string"}},"maxCostNanoErg":{"type":"string"}}}}}}}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  id={undefined}
+  label={undefined}
+  responses={{"200":{"description":"The check's figures, plus `txId`, `outcome` and `payoutBoxId`.","content":{"application/json":{"schema":{"type":"object"}}}},"403":{"description":"Missing or wrong api_key","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}},"409":{"description":"The auctions now cost more than `maxCostNanoErg`, or one has an unconfirmed spend.","content":{"application/json":{"schema":{"description":"Error response from API","type":"object","required":["error","reason","detail"],"properties":{"error":{"type":"integer","description":"Error code","example":500},"reason":{"type":"string","description":"Error message explaining the reason of the error","example":"Internal server error"},"detail":{"type":"string","nullable":true,"description":"Detailed error description"}},"title":"ApiError"}}}}}}
+>
+  
+</StatusCodes>
+
+
+      

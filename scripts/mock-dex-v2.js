@@ -73,8 +73,40 @@ const PARAMS = {
   routedLpBps: 1500,
   arbRebateBps: 5000,
   chainExitFeeErg: 22_000_000n,
+  chainLegacyTargetBps: 10,
+  chainAllV2TargetBps: 40,
   minRentNanoErg: MIN_RENT,
 };
+
+/* The client's presets (LD2Genesis.ClPresets / FullRangePresets) as GET /dex/v2/status serves them. */
+const PRESETS = {
+  cl: [
+    ['stable', 'Stable / Pegged', 100, 50, 15, '6x-10x', false, 'Low-volatility or correlated pairs'],
+    ['balanced', 'Balanced', 300, 30, 15, '4x-8x', true, 'Default CL preset: resilient across moderate volatility and slot-zero routing'],
+    ['volatile', 'Volatile', 500, 50, 20, '2x-4x', false, 'Higher-volatility token pairs needing wider range and stronger public protection'],
+    ['trending', 'Wide / Trending', 300, 50, 20, '1x-2x', false, 'Directional pairs; prefer a full-range pool when sustained trend dominates'],
+  ].map(([id, name, pub, prot, paid, offsetRange, def, guidance]) => ({
+    id, name, publicFeeBps: pub, protectedFeeBps: prot, paidOutBps: paid, compoundShareBps: 0, offsetRange,
+    default: def, guidance, policy: [String(10000 - pub), String(10000 - prot), String(paid), String(MIN_RENT), '0'],
+  })),
+  fullRange: [
+    ['hub', 'Hub / Standard', 100, 45, 20, 15, true, 'Default launch hub and general full-range pool policy'],
+    ['stable', 'Stable', 60, 25, 15, 10, false, 'Tight-spread stable or correlated pairs'],
+    ['volatile', 'Volatile', 150, 45, 30, 15, false, 'Higher-volatility pairs needing a wider public spread'],
+  ].map(([id, name, pub, prot, pubPaid, protPaid, def, guidance]) => ({
+    id, name, publicFeeBps: pub, protectedFeeBps: prot, publicPaidOutBps: pubPaid, protectedPaidOutBps: protPaid,
+    default: def, guidance, policy: [String(10000 - pub), String(10000 - prot), String(pubPaid), String(protPaid)],
+  })),
+};
+
+/* Daily realized volatility in bps by the pair's non-ERG token: quiet, moderate and volatile pairs. */
+const VOL_BPS = {
+  [IDS.SIGUSD]: [55, 70], [IDS.LIT]: [240, 310], [IDS.RSBTC]: [180, 160], [IDS.RSETH]: [210, 190],
+  [IDS.RSN]: [380, 420], [IDS.PAI]: [460, 520], [IDS.SPF]: [520, 610], [IDS.MEME]: [900, 1100],
+};
+const LITHOS_SHARE = 0.18;
+const AVG_LITHOS_WAIT = 5.5;
+const recommendedFallbackBlocks = () => Math.min(120, Math.max(10, Math.ceil(AVG_LITHOS_WAIT * 3)));
 
 let seqCounter = 1;
 function detHex(tag) {
@@ -750,15 +782,12 @@ function planChainSwap(tokenIn, tokenOut, amountIn, minOutput, splitDirect, expl
 
   if (directOnlyOut <= 0n && chainOnlyOut <= 0n) return null;
 
-  // Apply 65% trader share of routed saving over direct when a direct pool exists
-  const netChainOut = (chainSim, directRefOut) => {
+  // Every mock pool is V2, so a chain pays the all-V2 routing fee on its final output
+  const routingBps = PARAMS.chainLegacyTargetBps + (PARAMS.chainAllV2TargetBps - PARAMS.chainLegacyTargetBps);
+  const netChainOut = (chainSim) => {
     if (!chainSim) return { net: 0n, saving: 0n };
-    if (directRefOut <= 0n || chainSim.finalOut <= directRefOut) {
-      return { net: chainSim.finalOut, saving: 0n };
-    }
-    const saving = chainSim.finalOut - directRefOut;
-    const traderNet = directRefOut + (saving * BigInt(PARAMS.routedTraderBps)) / 10000n;
-    return { net: traderNet, saving };
+    const fee = (chainSim.finalOut * BigInt(routingBps)) / 10000n;
+    return { net: chainSim.finalOut - fee, saving: fee };
   };
 
   let mode = 'direct-only';
@@ -768,7 +797,7 @@ function planChainSwap(tokenIn, tokenOut, amountIn, minOutput, splitDirect, expl
   let chosenSaving = 0n;
 
   if (bestChain) {
-    const cNet = netChainOut(bestChain, directOnlyOut);
+    const cNet = netChainOut(bestChain);
     if (directOnlyOut <= 0n || explicitPath || cNet.net > bestTotal) {
       mode = 'chain-only';
       bestTotal = cNet.net;
@@ -787,7 +816,8 @@ function planChainSwap(tokenIn, tokenOut, amountIn, minOutput, splitDirect, expl
         if (!dRoute || !cSim) continue;
         // Compare chain leg against putting cIn directly after dIn
         const dFullRef = directOnlyOut > dRoute.totalOut ? directOnlyOut - dRoute.totalOut : 0n;
-        const cRes = netChainOut(cSim, dFullRef);
+        void dFullRef;
+        const cRes = netChainOut(cSim);
         const combined = dRoute.totalOut + cRes.net;
         if (combined > bestTotal) {
           mode = 'split';
@@ -840,7 +870,9 @@ function planChainSwap(tokenIn, tokenOut, amountIn, minOutput, splitDirect, expl
           amountIn: String(chosenChain.hops[0].amountIn),
           expectedFinalNet: String(chainNetOut),
           minOutput: String(chainMinOut),
-          routeSaving: String(chosenSaving),
+          v2ShareBps: 10000,
+          effectiveTargetBps: routingBps,
+          routingCost: String(chosenSaving),
           estimatedFeeTiers: 1,
           fundedFeeTiers,
           requiredErg: String(reqErg),
@@ -873,6 +905,65 @@ function planChainSwap(tokenIn, tokenOut, amountIn, minOutput, splitDirect, expl
   };
 }
 
+/** One public swap in the best single pool, at its public fee. */
+function bestPublicSwap(tokenIn, tokenOut, amountIn) {
+  let best = 0n;
+  for (const p of poolsForPair(tokenIn, tokenOut)) {
+    const r = routeSinglePair([p], tokenIn, amountIn, false);
+    if (r && r.totalOut > best) best = r.totalOut;
+  }
+  return best > 0n ? best : null;
+}
+
+/** Two separate public swaps through the best middle asset. */
+function manualTwoSwap(tokenIn, tokenOut, amountIn) {
+  const mids = new Set();
+  for (const p of state.pools) {
+    if (p.tokenX === tokenIn) mids.add(p.tokenY);
+    if (p.tokenY === tokenIn) mids.add(p.tokenX);
+  }
+  let best = null;
+  for (const mid of mids) {
+    if (mid === tokenOut) continue;
+    const first = bestPublicSwap(tokenIn, mid, amountIn);
+    const second = first ? bestPublicSwap(mid, tokenOut, first) : null;
+    if (second && (!best || second > best.out)) best = { out: second, via: mid };
+  }
+  return best;
+}
+
+/** The chain check's comparison: Lithos after execution fees, a direct swap and two manual swaps. */
+function chainCompare(tokenIn, tokenOut, amountIn, planned, lithosExecFeeErg, lithosExecFeeLit) {
+  const tierValueOut =
+    ergNanoToRaw(tokenOut, lithosExecFeeErg + BigInt(Math.round(tokenErgValue(IDS.LIT, lithosExecFeeLit) * 1e9))) ?? 0n;
+  const feeTiers = (planned.chainObj ? 1 : 0) + (planned.directObj ? 1 : 0);
+  const execOut = BigInt(feeTiers) * tierValueOut;
+  const lithosNetOut = planned.totalExpectedOut - execOut;
+  const feeDragBps = planned.totalExpectedOut > 0n ? Number((execOut * 10000n) / planned.totalExpectedOut) : 0;
+  const direct = bestPublicSwap(tokenIn, tokenOut, amountIn);
+  const manual = manualTwoSwap(tokenIn, tokenOut, amountIn);
+  const warnings = [];
+  if (planned.chainObj) {
+    if (tokenErgValue(tokenIn, amountIn) < 20) {
+      warnings.push(
+        `Execution fees take about ${feeDragBps} bps of a trade this small. Under 20 ERG, swapping directly or in two steps often pays more.`,
+      );
+    }
+    if (manual && manual.out >= lithosNetOut) {
+      warnings.push('Two separate swaps currently pay at least as much after fees, but nothing protects the price between them.');
+    }
+  }
+  return {
+    lithosNetOut: String(lithosNetOut),
+    bestDirectOut: direct == null ? null : String(direct),
+    manualTwoSwapOut: manual ? String(manual.out) : null,
+    manualTwoSwapVia: manual ? manual.via : null,
+    feeTiers,
+    feeDragBps,
+    warnings,
+  };
+}
+
 /* ---------- Serialization helpers ---------- */
 
 /** Raw `tokenId` worth `ergNano` at the mock's prices; null for a token it cannot price. */
@@ -893,6 +984,24 @@ function poolStats(p) {
     fees24hX: String(ergNanoToRaw(p.tokenX, p.fees24hErg)),
     swaps24h: p.swaps24h || 0,
     stats: { status: 'ready', sourceHeight: state.height, partial: false },
+  };
+}
+
+/** Volatility, CL time in range and the token's precision per ERG, as the client adds them. */
+function poolRisk(p) {
+  const other = p.tokenX === 'ERG' ? p.tokenY : p.tokenX;
+  const [v7, v24] = VOL_BPS[other] || [300, 300];
+  const sx = p.realX + p.virtualX;
+  const sy = p.realY + p.virtualY;
+  const perErg = p.tokenX === 'ERG' && sx > 0n ? (sy * 1_000_000_000n) / sx : null;
+  return {
+    volatility24h: v24 / 10000,
+    volatility24hBps: v24,
+    volatility7d: v7 / 10000,
+    volatility7dBps: v7,
+    timeInRangePct: p.kind === 'CL' ? (p.realX > 0n && p.realY > 0n ? 92.4 : 61.8) : null,
+    rawUnitsPerX: perErg == null ? null : String(perErg),
+    coarsePrecision: perErg != null && perErg < 1000n,
   };
 }
 
@@ -917,6 +1026,7 @@ function serializePool(p) {
     creationHeight: p.creationHeight,
     liveSupply: p.kind === 'full-range' ? String(p.liveSupply) : undefined,
     ...poolStats(p),
+    ...poolRisk(p),
     tokenXMeta: { tokenId: xm.tokenId, ticker: xm.ticker, name: xm.name, decimals: xm.decimals, verified: xm.verified },
     tokenYMeta: { tokenId: ym.tokenId, ticker: ym.ticker, name: ym.name, decimals: ym.decimals, verified: ym.verified },
   };
@@ -971,6 +1081,51 @@ function serializeCLPosition(p) {
     currentPrice: bounds ? bounds.currentPrice : spotPriceYPerX(p),
     name: p.name ?? null,
     description: p.description ?? null,
+    ...clRisk(p, bounds),
+  };
+}
+
+/** The client's CL risk fields. The mock's positions start from a mint 3% richer in X than today. */
+function clRisk(p, bounds) {
+  if (!p.entry) {
+    p.entry = {
+      realX: (p.realX * 103n) / 100n,
+      realY: (p.realY * 97n) / 100n,
+      height: Math.max(1, (p.creationHeight || state.height) + 3),
+    };
+  }
+  const cur = bounds ? bounds.currentPrice : 0;
+  const lo = bounds ? bounds.minPrice : 0;
+  const hi = bounds ? bounds.maxPrice : 0;
+  const distLowerBps = cur > 0 && p.realY > 0n ? Math.max(0, Math.round(((cur - lo) / cur) * 10000)) : 0;
+  const distUpperBps = cur > 0 && p.realX > 0n ? Math.max(0, Math.round(((hi - cur) / cur) * 10000)) : 0;
+  const edge =
+    p.realY <= 0n ? 'out-of-range-lower'
+      : p.realX <= 0n ? 'out-of-range-upper'
+        : distLowerBps <= 500 ? 'approaching-lower'
+          : distUpperBps <= 500 ? 'approaching-upper'
+            : 'in-range';
+  const sx = Number(p.realX + p.virtualX);
+  const sy = Number(p.realY + p.virtualY);
+  const xPerY = sy > 0 ? sx / sy : 0;
+  const curValX = Number(p.realX + p.pendingX) + Number(p.realY + p.pendingY) * xPerY;
+  const holdValX = Number(p.entry.realX) + Number(p.entry.realY) * xPerY;
+  const decX = TOKEN_META[p.tokenX]?.decimals ?? 0;
+  const decY = TOKEN_META[p.tokenY]?.decimals ?? 0;
+  const entrySx = Number(p.entry.realX + p.virtualX);
+  const entrySy = Number(p.entry.realY + p.virtualY);
+  return {
+    rangePositionPct: hi > lo ? Math.max(0, Math.min(100, ((cur - lo) / (hi - lo)) * 100)) : 50,
+    distanceToLowerBps: distLowerBps,
+    distanceToUpperBps: distUpperBps,
+    rangeEdgeStatus: edge,
+    entryRealX: String(p.entry.realX),
+    entryRealY: String(p.entry.realY),
+    entryPrice: entrySx > 0 ? (entrySy / 10 ** decY) / (entrySx / 10 ** decX) : null,
+    entryHeight: p.entry.height,
+    valueVsHoldX: String(Math.round(curValX - holdValX)),
+    valueVsHoldBps: holdValX > 0 ? Math.round(((curValX - holdValX) / holdValX) * 10000) : null,
+    timeInRangePct: p.realX > 0n && p.realY > 0n ? 92.4 : 61.8,
   };
 }
 
@@ -1451,9 +1606,12 @@ async function handle(req, url) {
         ),
         litPerErgMidpoint: ergLitMidpoint().toFixed(6),
         litTierQuoteLit: String(litTierQuoteRaw()),
-        lithosBlockShare: 0.33,
-        avgLithosWaitBlocks: 3,
+        presets: PRESETS,
+        lithosBlockShare: LITHOS_SHARE,
+        avgLithosWaitBlocks: AVG_LITHOS_WAIT,
         lithosBlockWindow: 720,
+        recommendedFallbackBlocks: recommendedFallbackBlocks(),
+        smallSwapPublicThresholdErg: '5000000000',
       },
     ];
   }
@@ -1540,6 +1698,10 @@ async function handle(req, url) {
     const warnings = state.pools
       .filter((p) => p.kind === 'full-range' && p.tokenX === tx && p.tokenY === ty)
       .map((p) => `V2 full-range pool ${p.poolId.slice(0, 10)}… already trades this pair`);
+    const perErg = tx === 'ERG' && amtX > 0n ? (amtY * 1_000_000_000n) / amtX : null;
+    if (perErg != null && perErg < 1000n) {
+      warnings.push('tokenY has fewer than 1000 raw units per ERG at the starting price; small swaps will suffer coarse rounding');
+    }
 
     const creationValue = (tx === 'ERG' ? amtX : 0n) + rentBuffer + 7n * MIN_FEE;
     const networkFee = 5n * MIN_FEE;
@@ -1548,6 +1710,8 @@ async function handle(req, url) {
       tokenY: ty,
       amountX: String(amtX),
       amountY: String(amtY),
+      rawUnitsPerX: perErg == null ? null : String(perErg),
+      coarsePrecision: perErg != null && perErg < 1000n,
       rentBuffer: String(rentBuffer),
       policy: policy.map(String),
       creationValueNanoErg: String(creationValue),
@@ -1779,6 +1943,9 @@ async function handle(req, url) {
         publicExecFeeErg: String(publicExecFeeErg),
         defaultExpiryHeight: state.height + PARAMS.defaultExpiryBlocks,
         venues: routed.legs.map((l) => l.pool.poolId),
+        recommendedFallbackBlocks: recommendedFallbackBlocks(),
+        recommendedPublicFallbackHeight: state.height + recommendedFallbackBlocks(),
+        avgLithosWaitBlocks: AVG_LITHOS_WAIT,
       },
     ];
   }
@@ -2033,6 +2200,7 @@ async function handle(req, url) {
       ),
       direct: planned.directObj,
       chain: planned.chainObj,
+      ...chainCompare(tokenIn, tokenOut, amountIn, planned, lithosExecFeeErg, lithosExecFeeLit),
     };
 
     if (!send) return [200, summary];

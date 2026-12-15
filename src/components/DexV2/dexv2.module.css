@@ -276,6 +276,12 @@
 .app .note_protected { color: #b0cfe3; }
 .note_public > svg { color: var(--ask); }
 .execNote b { font-weight: 500; }
+.app .cautionNote, .app .hintNote { text-wrap: pretty; display: flex; gap: 8px; align-items: flex-start; margin: 7px 6px 0; font-size: 11.5px; line-height: 1.55; animation: fade .3s var(--ease); }
+.cautionNote > svg, .hintNote > svg { flex: none; margin-top: 2.5px; }
+.app .cautionNote { color: #e6cf9f; }
+.cautionNote > svg { color: var(--warn); }
+.app .hintNote { color: #a59bb6; }
+.hintNote > svg { color: var(--ask); }
 .directWarnWrap { margin-top: 10px; }
 
 /* ---------- Dedicated Route dropdown & Summary ---------- */
@@ -299,7 +305,17 @@
 .hopPath { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; color: var(--soft); }
 .hopPath > svg { color: var(--dim); flex: none; }
 .venueChip { font-style: normal; font-size: 10.5px; color: #b9ade0; padding: 0 6px; line-height: 17px; border: 1px solid rgba(183, 166, 250, .2); border-radius: 5px; background: rgba(183, 166, 250, .06); }
-.routeSaving { font-size: 11px; color: var(--bid); padding: 0 2px; }
+.routeFeeChip { flex: none; font-style: normal; font-size: 10.5px; font-variant-numeric: tabular-nums; color: #a8d8ff; padding: 0 6px; line-height: 17px; border-radius: 5px; background: rgba(90, 184, 255, .08); border: 1px solid rgba(90, 184, 255, .22); }
+.routeFeeNote { font-size: 11px; line-height: 1.5; color: var(--muted); padding: 0 2px; }
+.compare { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--well); border: 1px solid rgba(255, 255, 255, .05); }
+.compareHead { font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); padding-bottom: 3px; }
+.compareRow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, .035); font-size: 12px; }
+.compareRow:last-of-type { border-bottom: 0; }
+.compareRow strong { display: block; color: var(--soft); font-weight: 500; }
+.compareRow small { display: block; font-size: 10.5px; color: var(--dim); }
+.compareRow b { font-weight: 500; color: #e3dbef; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.compareBest b, .compareBest strong { color: var(--bid); }
+.compareFoot { font-size: 10.5px; color: var(--dim); padding-top: 3px; }
 
 .summaryLine { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 6px 7px; }
 .rate { font-size: 12.5px; color: var(--soft); text-align: left; transition: color var(--fast); }
@@ -389,6 +405,16 @@
 .textIn { width: 100%; height: 38px; padding: 0 12px; border-radius: 9px; background: var(--well); border: 1px solid rgba(255, 255, 255, .09); color: var(--text); font-size: 13px; transition: border-color var(--fast), box-shadow var(--med); }
 .textIn:focus { border-color: rgba(183, 166, 250, .48); box-shadow: var(--ring); }
 .fieldHint { font-size: 11px; color: var(--dim); line-height: 1.45; }
+.presetGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.presetCard { min-width: 0; display: grid; gap: 3px; padding: 9px 10px; border-radius: 11px; text-align: left; background: var(--well); border: 1px solid rgba(255, 255, 255, .07); transition: border-color var(--fast), background-color var(--fast); }
+.presetCard:hover { border-color: var(--pline-2); }
+.presetOn { border-color: rgba(183, 166, 250, .5); background: rgba(183, 166, 250, .07); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04); }
+.presetTop { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.presetTop strong { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.presetFees { font-size: 11.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.presetFees small, .presetSub { font-size: 10.5px; color: var(--dim); }
+.volLine { font-size: 11px; color: var(--muted); }
+.volLine b { font-weight: 550; color: var(--soft); font-variant-numeric: tabular-nums; }
 .checkRow { display: flex; gap: 9px; align-items: flex-start; font-size: 12px; color: var(--soft); cursor: pointer; line-height: 1.45; }
 .checkRow input { margin-top: 3px; accent-color: var(--ask); }
 .twoCols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -609,6 +635,9 @@
 .pageHead h1 { width: fit-content; background: linear-gradient(105deg, #f5f3ff 20%, #cdbfff 85%, #aacdf7); background-clip: text; color: transparent; }
 @media (forced-colors: active) { .pageHead h1, .brandText b { color: CanvasText; } }
 .pageHead p { color: var(--muted); font-size: 13px; margin-top: 4px; max-width: 640px; }
+.app .pageSub { font-size: 11.5px; color: var(--dim); }
+.cellStack { display: inline-grid; justify-items: end; gap: 1px; }
+.cellStack small { font-size: 10.5px; color: var(--dim); }
 .pageActions { display: flex; align-items: center; gap: 10px; }
 .filterBar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 

@@ -14,15 +14,16 @@ import {
   poolApr,
   poolFees,
   poolLiquidityErg,
-  routingLpMaxBps,
   shortId,
   toNum,
 } from './math';
+import LpBenefitsModal from './LpBenefits';
 import s from './dexv2.module.css';
 
 function PoolsView({ st }) {
   const [filter, setFilter] = useState('all'); // 'all' | 'erg' | 'lit' | 'mine'
   const [search, setSearch] = useState('');
+  const [benefitsOpen, setBenefitsOpen] = useState(false);
   const history = useHistory();
   const { withBaseUrl } = useBaseUrlUtils();
 
@@ -70,11 +71,6 @@ function PoolsView({ st }) {
         <div>
           <h1>Liquidity pools</h1>
           <p>Compare trading volume, fees and returns across V2 pools.</p>
-          <p className={s.pageSub}>
-            Trades routed through several pools pay {fmtBps(st.params.chainLegacyTargetBps)} to{' '}
-            {fmtBps(st.params.chainAllV2TargetBps)} of their output, more as V2 pools fill more of the route. V2 pools
-            on the route earn up to {fmtBps(routingLpMaxBps(st.params))} of it.
-          </p>
         </div>
         <div className={s.pageActions}>
           <Link to={`${V2_ROOT}/create`} className={s.primaryLinkBtn}>
@@ -85,17 +81,23 @@ function PoolsView({ st }) {
       </div>
 
       <div className={s.filterBar}>
-        <Seg
-          label="Filter pools"
-          options={[
-            ['all', 'All'],
-            ['erg', 'ERG pairs'],
-            ['lit', 'LIT pairs'],
-            ['mine', 'Mine'],
-          ]}
-          value={filter}
-          onChange={setFilter}
-        />
+        <div className={s.filterGroup}>
+          <Seg
+            label="Filter pools"
+            options={[
+              ['all', 'All'],
+              ['erg', 'ERG pairs'],
+              ['lit', 'LIT pairs'],
+              ['mine', 'Mine'],
+            ]}
+            value={filter}
+            onChange={setFilter}
+          />
+          <button type="button" className={s.benefitsBtn} onClick={() => setBenefitsOpen(true)}>
+            <Icon name="shieldCheck" size={14} />
+            LP Benefits
+          </button>
+        </div>
         <label className={`${s.search} ${s.searchSm}`}>
           <Icon name="search" size={14} />
           <input
@@ -223,6 +225,8 @@ function PoolsView({ st }) {
         </div>
         <Pager page={paged.page} pages={paged.pages} onPage={paged.setPage} />
       </section>
+
+      {benefitsOpen && <LpBenefitsModal st={st} onClose={() => setBenefitsOpen(false)} />}
     </div>
   );
 }

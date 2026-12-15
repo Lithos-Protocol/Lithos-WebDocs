@@ -80,7 +80,6 @@
 .brand:hover .dexMark { transform: rotate(180deg); }
 .brandText { font-size: 22px; font-weight: 700; letter-spacing: -.055em; }
 .brandText b { font-weight: 650; background: linear-gradient(105deg, #cbbcff 10%, #88d7ff 95%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.brand small { font: 700 10px 'Inter', sans-serif; letter-spacing: .06em; color: #c9baff; padding: 2px 6px; border: 1px solid rgba(183, 166, 250, .2); background: rgba(183, 166, 250, .05); border-radius: 5px; }
 .nav a svg { transition: color var(--med), transform var(--med) var(--ease); }
 .nav a[aria-current='page'] svg { color: var(--ask); }
 .nav a:hover svg { transform: translateY(-1px); color: #c6b9ff; }
@@ -97,6 +96,7 @@
 .chip:hover { border-color: rgba(255, 255, 255, .14); color: var(--text); }
 .chip > svg { color: #8e84a7; }
 .chipWarn { color: var(--warn); border-color: rgba(224, 184, 118, .3); background: rgba(224, 184, 118, .06); }
+.v1Chip > svg { color: #a28fce; }
 .statusDot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .dotLive { background: var(--bid); box-shadow: 0 0 7px rgba(137, 217, 187, .65); }
 .dotOff { background: var(--warn); }
@@ -635,11 +635,27 @@
 .pageHead h1 { width: fit-content; background: linear-gradient(105deg, #f5f3ff 20%, #cdbfff 85%, #aacdf7); background-clip: text; color: transparent; }
 @media (forced-colors: active) { .pageHead h1, .brandText b { color: CanvasText; } }
 .pageHead p { color: var(--muted); font-size: 13px; margin-top: 4px; max-width: 640px; }
-.app .pageSub { font-size: 11.5px; color: var(--dim); }
 .cellStack { display: inline-grid; justify-items: end; gap: 1px; }
 .cellStack small { font-size: 10.5px; color: var(--dim); }
 .pageActions { display: flex; align-items: center; gap: 10px; }
 .filterBar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.filterGroup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.benefitsBtn { display: inline-flex; align-items: center; gap: 6px; height: 33px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 550; color: #a8d8ff; border: 1px solid rgba(116, 202, 255, .28); background: rgba(116, 202, 255, .06); white-space: nowrap; transition: color var(--fast), border-color var(--fast), background-color var(--fast); }
+.benefitsBtn:hover { color: #e3f3ff; border-color: rgba(116, 202, 255, .5); background: rgba(116, 202, 255, .11); }
+
+/* LP Benefits modal */
+.benefitSec { display: grid; gap: 7px; }
+.benefitSec + .benefitSec { padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .06); }
+.app .benefitSec h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: #ece6fb; }
+.app .benefitSec p { margin: 0; font-size: 12.5px; line-height: 1.6; color: #b4adc6; text-wrap: pretty; }
+.app .benefitSec .benefitFoot { font-size: 11.5px; color: var(--dim); }
+.benefitRows { display: grid; margin: 0; padding: 2px 12px; border-radius: 11px; background: rgba(255, 255, 255, .02); border: 1px solid rgba(255, 255, 255, .05); }
+.benefitRows > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
+.benefitRows > div:last-child { border-bottom: 0; }
+.benefitRows dt { font-size: 12.5px; font-weight: 550; color: #ddd6ee; }
+.benefitRows dt small { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; line-height: 1.45; color: var(--dim); }
+.benefitRows dd { margin: 0; flex: none; font-size: 12.5px; font-weight: 600; color: var(--ice); text-align: right; font-variant-numeric: tabular-nums; }
+.benefitRows dd small { font-weight: 400; color: var(--dim); }
 
 /* Pools Table */
 .tablePanel { border-radius: 16px; background: linear-gradient(180deg, #11141f, #0f121b 240px); border: 1px solid rgba(255, 255, 255, .07); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 14px 32px -20px rgba(0, 0, 0, .85); overflow: hidden; }
@@ -857,7 +873,8 @@
   .nav a svg { display: none; }
 }
 @media (max-width: 940px) {
-  .barRight > .chip:not(.walletChip):not(.ordersPill):not(.connectChip) { display: none; }
+  .barRight > .chip:not(.walletChip):not(.ordersPill):not(.connectChip):not(.v1Chip) { display: none; }
+  .v1Chip span { display: none; }
 }
 @media (max-width: 800px) {
   .barIn { height: auto; display: grid; grid-template-columns: auto 1fr; gap: 0 8px; padding-top: 6px; }

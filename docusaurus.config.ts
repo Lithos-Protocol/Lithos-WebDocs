@@ -87,7 +87,8 @@ const config: Config = {
           {
             label: "LithosDex",
             position: "left",
-            to: "/dex",
+            to: "/dex/v2",
+            activeBasePath: "/dex",
             className: "navbar__link--dex",
           },
           {

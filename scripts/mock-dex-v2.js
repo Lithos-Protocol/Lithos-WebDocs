@@ -102,7 +102,7 @@ const PRESETS = {
 /* Daily realized volatility in bps by the pair's non-ERG token: quiet, moderate and volatile pairs. */
 const VOL_BPS = {
   [IDS.SIGUSD]: [55, 70], [IDS.LIT]: [240, 310], [IDS.RSBTC]: [180, 160], [IDS.RSETH]: [210, 190],
-  [IDS.RSN]: [380, 420], [IDS.PAI]: [460, 520], [IDS.SPF]: [520, 610], [IDS.MEME]: [900, 1100],
+  [IDS.RSN]: [380, 420], [IDS.PAI]: [460, 520], [IDS.SPF]: [1050, 1150], [IDS.MEME]: [900, 1100],
 };
 const LITHOS_SHARE = 0.18;
 const AVG_LITHOS_WAIT = 5.5;

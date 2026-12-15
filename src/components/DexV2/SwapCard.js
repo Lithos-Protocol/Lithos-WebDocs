@@ -28,7 +28,8 @@ import {
   shortId,
   toNum,
   routeVolatility,
-  VOL_ELEVATED_BPS,
+  WAIT_CAUTION_LITHOS_SHARE,
+  WAIT_CAUTION_VOL_BPS,
 } from './math';
 import s from './dexv2.module.css';
 
@@ -1659,17 +1660,17 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
   // A protected order waits for a Lithos block; on a volatile pair or with few Lithos blocks, say so.
   const routeVenues = live && activeQuote.venues?.length ? activeQuote.venues : directPools.map((p) => p.poolId);
   const volBps = routeVolatility(st.pools, routeVenues);
-  const lowShare = st.lithosBlockShare > 0 && st.lithosBlockShare < 0.25;
+  const lowShare = st.lithosBlockShare > 0 && st.lithosBlockShare < WAIT_CAUTION_LITHOS_SHARE;
+  const highVol = volBps != null && volBps > WAIT_CAUTION_VOL_BPS;
   const waitCaution =
-    tradeKind === 'swap' && mode === 'protected' && live && !cfg.direct &&
-    ((volBps != null && volBps >= VOL_ELEVATED_BPS) || lowShare)
+    tradeKind === 'swap' && mode === 'protected' && live && !cfg.direct && (highVol || lowShare)
       ? [
           st.lithosBlockShare > 0
             ? `Lithos blocks are ${Math.round(st.lithosBlockShare * 100)}% of blocks now${
                 st.avgLithosWaitBlocks > 0 ? `, about one every ${blocksToTime(st.avgLithosWaitBlocks).replace('~', '')}` : ''
               }.`
             : '',
-          volBps != null && volBps >= VOL_ELEVATED_BPS ? `This pair moves about ${fmtBps(volBps, 1)} a day.` : '',
+          highVol ? `This pair moves about ${fmtBps(volBps, 1)} a day.` : '',
           'The price can move more than the fee you save while the order waits.',
         ]
           .filter(Boolean)

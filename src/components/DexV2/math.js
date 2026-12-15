@@ -46,8 +46,10 @@ export const CL_PROT_MIN_BPS = 21;
 export const CL_PROT_MAX_BPS = 100;
 /** Daily volatility bands, in bps: at or under STABLE a pair is quiet, at or over VOLATILE it is volatile. */
 export const VOL_STABLE_BPS = 80;
-export const VOL_ELEVATED_BPS = 200;
 export const VOL_VOLATILE_BPS = 350;
+/** A protected swap warns about its wait above this daily move, in bps, or under this share of Lithos blocks. */
+export const WAIT_CAUTION_VOL_BPS = 1000;
+export const WAIT_CAUTION_LITHOS_SHARE = 0.15;
 /** A range deeper than this many times a full-range pool is narrow. */
 export const NARROW_DEPTH = 20;
 

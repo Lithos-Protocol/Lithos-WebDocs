@@ -74,7 +74,6 @@ export default function Shell({ view = 'swap', title, description, children }) {
               <span className={s.brandText}>
                 Lithos<b>Dex</b>
               </span>
-              <small>V2</small>
             </Link>
 
             <nav className={s.nav} aria-label="LithosDex V2">
@@ -95,6 +94,11 @@ export default function Shell({ view = 'swap', title, description, children }) {
             </nav>
 
             <div className={s.barRight}>
+              <Link to="/dex" className={`${s.chip} ${s.v1Chip}`} title="Open LithosDex V1" aria-label="Open LithosDex V1">
+                <Icon name="external" size={14} />
+                <span>LithosDex V1</span>
+              </Link>
+
               <button
                 type="button"
                 className={`${s.chip} ${!st.connected ? s.chipWarn : ''}`}
@@ -166,13 +170,6 @@ export default function Shell({ view = 'swap', title, description, children }) {
                         <small>Connection, API key and refresh</small>
                       </span>
                     </button>
-                    <div className={s.menuSep} />
-                    <Link to="/dex" onClick={() => setMenuOpen(false)}>
-                      <Icon name="external" size={15} />
-                      <span>
-                        <strong>Open LithosDex V1</strong>
-                      </span>
-                    </Link>
                   </div>
                 )}
               </div>

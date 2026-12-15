@@ -6,8 +6,29 @@ import { dx } from './store';
 import { TokenModal } from './Overlays';
 import { Callout, Icon, PairIcons, Tag, TokenIcon } from './ui';
 import { Guardrails, PresetPicker, defaultPreset, guardrails, presetFeeStrings } from './presets';
-import { MIN_FEE_NANO, MIN_RENT_NANO, big, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, parseRaw, shortId, toNum } from './math';
+import {
+  MIN_FEE_NANO,
+  MIN_RENT_NANO,
+  PRICE_GAP_WARN_BPS,
+  big,
+  decimalsOf,
+  fmtAmt,
+  fmtBps,
+  fmtNanoErg,
+  fmtPct,
+  fmtPrice,
+  fmtRaw,
+  marketPrice,
+  mispriceLoss,
+  parseRaw,
+  rawToInputStr,
+  shortId,
+  toNum,
+} from './math';
 import s from './dexv2.module.css';
+
+/** A display amount as an input string at full precision. */
+const inputOf = (v, dec) => (v > 0 && Number.isFinite(v) ? rawToInputStr(BigInt(Math.round(v * 10 ** dec)), dec, dec) : '');
 
 const STEPS = [
   { n: 1, label: 'Choose pair', sub: 'Select the two assets' },
@@ -36,6 +57,7 @@ function CreatePoolView({ st }) {
 
   const [amtXStr, setAmtXStr] = useState('');
   const [amtYStr, setAmtYStr] = useState('');
+  const [lastSide, setLastSide] = useState('x');
   const [protPct, setProtPct] = useState('0.45');
   const [pubPct, setPubPct] = useState('1.00');
   const [protPaidPct, setProtPaidPct] = useState('0.15');
@@ -183,6 +205,32 @@ function CreatePoolView({ st }) {
   };
 
   const initialPrice = rawX > 0n && rawY > 0n ? toNum(rawY, decY) / toNum(rawX, decX) : 0;
+
+  // The recommended ratio: the market price from V2 pools. An off-market start is arbitraged away at once.
+  const mkt = useMemo(() => marketPrice(st.pools, st.tokens, tokenX, tokenY), [st.pools, st.tokens, tokenX, tokenY]);
+  const mktSource = !mkt
+    ? null
+    : !mkt.pool
+      ? 'V2 pools through ERG'
+      : `${tokX.ticker}/${tokY.ticker} ${mkt.pool.isHub ? 'hub' : mkt.pool.kind === 'CL' ? 'CL position' : 'pool'}`;
+  const ratio = mkt && initialPrice > 0 ? initialPrice / mkt.price : null;
+  const gapBps = ratio ? Math.round(Math.abs(ratio - 1) * 10000) : 0;
+  const priceWarn = (() => {
+    if (!ratio || gapBps <= PRICE_GAP_WARN_BPS) return null;
+    const loss = mispriceLoss(ratio);
+    const depositX = toNum(rawX, decX) + toNum(rawY, decY) / mkt.price;
+    return `Your starting price is ${fmtBps(gapBps, 1)} ${ratio > 1 ? 'above' : 'below'} the market. Arbitrage would take about ${fmtPct(
+      loss,
+    )} of your deposit (${fmtAmt(Number((loss * depositX).toPrecision(3)))} ${tokX.ticker}) as soon as the pool opens.`;
+  })();
+  const canMatch = !!mkt && (rawX > 0n || rawY > 0n) && (!ratio || gapBps >= 1);
+  // Sets the side not typed last from the side typed last, at the market price
+  const matchMarket = () => {
+    if (!mkt) return;
+    if (rawY > 0n && (lastSide === 'y' || rawX <= 0n)) setAmtXStr(inputOf(toNum(rawY, decY) / mkt.price, decX));
+    else if (rawX > 0n) setAmtYStr(inputOf(toNum(rawX, decX) * mkt.price, decY));
+  };
+
   const coarse = !!checkQuote?.coarsePrecision;
   const warnings = guardrails({
     cl: false,
@@ -334,7 +382,10 @@ function CreatePoolView({ st }) {
                     inputMode="decimal"
                     placeholder="0"
                     value={amtXStr}
-                    onChange={(e) => setAmtXStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                    onChange={(e) => {
+                      setLastSide('x');
+                      setAmtXStr(e.target.value.replace(/[^0-9.]/g, ''));
+                    }}
                   />
                   <span className={s.tokenChipStatic}>
                     <TokenIcon id={tokenX} ticker={tokX.ticker} size={22} />
@@ -355,7 +406,10 @@ function CreatePoolView({ st }) {
                     inputMode="decimal"
                     placeholder="0"
                     value={amtYStr}
-                    onChange={(e) => setAmtYStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                    onChange={(e) => {
+                      setLastSide('y');
+                      setAmtYStr(e.target.value.replace(/[^0-9.]/g, ''));
+                    }}
                   />
                   <span className={s.tokenChipStatic}>
                     <TokenIcon id={tokenY} ticker={tokY.ticker} size={22} />
@@ -364,10 +418,45 @@ function CreatePoolView({ st }) {
                 </div>
               </div>
 
-              {initialPrice > 0 && (
-                <p className={s.popNote}>
-                  Starting price: <strong>1 {tokX.ticker} = {fmtPrice(initialPrice)} {tokY.ticker}</strong>
-                </p>
+              {(initialPrice > 0 || mkt) && (
+                <dl className={s.rows}>
+                  {mkt && (
+                    <div>
+                      <dt>
+                        Market price <small>· {mktSource}</small>
+                      </dt>
+                      <dd>
+                        1 {tokX.ticker} = {fmtPrice(mkt.price)} {tokY.ticker}
+                      </dd>
+                    </div>
+                  )}
+                  {initialPrice > 0 && (
+                    <div>
+                      <dt>Your starting price</dt>
+                      <dd className={priceWarn ? s.warn : undefined}>
+                        1 {tokX.ticker} = {fmtPrice(initialPrice)} {tokY.ticker}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+              {canMatch && (
+                <button type="button" className={`${s.ghostBtn} ${s.fullWidthBtn}`} onClick={matchMarket}>
+                  {(lastSide === 'y' && rawY > 0n) || rawX <= 0n
+                    ? `Set ${tokX.ticker} at the market price`
+                    : `Set ${tokY.ticker} at the market price`}
+                </button>
+              )}
+              {priceWarn && (
+                <Callout tone="warn" icon="alert">
+                  {priceWarn}
+                </Callout>
+              )}
+              {!mkt && (
+                <Callout icon="info">
+                  No V2 pool prices this pair yet. Check its price on another market first: arbitrage takes any gap from
+                  the starting price as soon as the pool opens.
+                </Callout>
               )}
 
               <PresetPicker kind="fullRange" presets={frPresets} value={feePreset} onPick={applyFeePreset} />
@@ -465,6 +554,16 @@ function CreatePoolView({ st }) {
                   </dd>
                 </div>
                 <div>
+                  <dt>Starting price</dt>
+                  <dd className={priceWarn ? s.warn : undefined}>
+                    1 {tokX.ticker} = {fmtPrice(initialPrice)} {tokY.ticker}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Market price</dt>
+                  <dd>{mkt ? `1 ${tokX.ticker} = ${fmtPrice(mkt.price)} ${tokY.ticker}` : 'No V2 price'}</dd>
+                </div>
+                <div>
                   <dt>Strategy</dt>
                   <dd>{frPresets.find((p) => p.id === feePreset)?.name || 'Custom'}</dd>
                 </div>
@@ -491,6 +590,11 @@ function CreatePoolView({ st }) {
               <Callout icon="lock">
                 <strong>Fees cannot change after creation.</strong> Check them before you continue.
               </Callout>
+              {priceWarn && (
+                <Callout tone="warn" icon="alert">
+                  {priceWarn}
+                </Callout>
+              )}
               {serverWarnings.map((w, i) => (
                 <Callout key={i} tone="warn" icon="alert">
                   {w}

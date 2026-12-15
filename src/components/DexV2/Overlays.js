@@ -17,7 +17,6 @@ import {
   shortId,
   toNum,
 } from './math';
-import { RouteCompare } from './RouteCompare';
 import s from './dexv2.module.css';
 
 function execText(execErgNano, execLitRaw, litDecimals = 9) {
@@ -456,7 +455,6 @@ export function ReviewModal({
           {w}
         </Callout>
       ))}
-      {prot && !isTwap && !isLimit && <RouteCompare quote={quote} st={st} />}
 
       <p className={s.reviewNote}>
         <Icon name="info" size={13} />

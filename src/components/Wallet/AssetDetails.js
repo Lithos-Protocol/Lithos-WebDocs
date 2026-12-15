@@ -1,6 +1,7 @@
 import React from 'react';
 import s from './styles.module.css';
-import TokenIcon, { PairIcons, TrustBadge, tokenLabel } from './TokenIcon';
+import TokenIcon, { PairIcons, TRUST, TrustBadge, tokenLabel } from './TokenIcon';
+import { Icon } from '../DexV2/ui';
 import BondIcon from './BondIcon';
 import CompactAssetIcon from './CompactAssetIcon';
 import AssetLink from './AssetLink';
@@ -85,26 +86,37 @@ function ZcStats({ t, zc }) {
   </>;
 }
 
-/** Shared Wallet and SigmaFi details; asset kinds always come from chain lookups. */
-export default function TokenHover({ t, check, zc, status, candidate, metadata, assetChecks, tooltipId }) {
+/**
+ * A wallet token's hover card, laid out like SigmaFi's: its mark, name and standing, divided rows of
+ * what the chain lookups found, a note on its standing, the full id and a link. Asset kinds always
+ * come from chain lookups. `tag` replaces the standing badge.
+ */
+export default function TokenHover({ t, check, zc, status, candidate, metadata, assetChecks, tooltipId, tag }) {
   const c = check?.provisionNft ? check : null;
   const b = check?.bond?.bondAsset ? check.bond : null;
   const z = zc?.verified && ZC_TYPE[zc.kind] ? zc : null;
   const to = assetLookupLink(t.tokenId, check, zc);
+  const title = tokenLabel(t, check);
+  const kind = c ? 'LithosDex provision' : z ? ZC_TYPE[z.kind] : b ? 'SigmaFi bond' : null;
+  const hint = TRUST[status]?.hint;
+  const minterNamed = status === 'unverified' && t.name;
   return <span className={s.hoverCard} role="tooltip" id={tooltipId}>
-    <span className={s.hoverTitle}>
-      {c ? <PairIcons x={c.pool.tokenX} y={c.pool.tokenY} size={20} /> : b?.verified ? <BondIcon bond={b.bond} state={bondState(b)} size={28} /> : <TokenIcon tokenId={t.tokenId} label={t.ticker ?? t.name} size={22} />}
-      <span className={s.hoverAssetName}>{tokenLabel(t, check)}</span>
-      <TrustBadge status={status} bondState={b ? bondState(b) : undefined} />
+    <span className={s.tipHead}>
+      {c ? <PairIcons x={c.pool.tokenX} y={c.pool.tokenY} size={18} /> : b?.verified ? <BondIcon bond={b.bond} state={bondState(b)} size={26} /> : <TokenIcon tokenId={t.tokenId} label={t.ticker ?? t.name} size={26} />}
+      <span><strong>{title}</strong><small>{[kind, shortId(t.tokenId, 6, 4)].filter(Boolean).join(' · ')}</small></span>
+      {tag ?? <TrustBadge status={status} bondState={b ? bondState(b) : undefined} />}
     </span>
-    {c ? <ProvisionStats c={c} checkedAt={c.at} /> : z ? <ZcStats t={t} zc={z} /> : b ? <BondStats b={b} metadata={metadata} checks={assetChecks} /> : check?.redeemed ? <RedeemedStats c={check} /> : <>
-      <Line label="List">{t.verified ? 'Verified' : 'Unverified'}</Line>
-      {t.name && <Line label="Name">{t.name}</Line>}
-      <Line label="Amount">{t.decimals == null ? `${fmtInt(t.amount)} raw units` : fmtToken(t.amount, t.decimals, t.decimals)}</Line>
-      <Line label="Decimals">{t.decimals ?? 'Unknown'}</Line>
-      {candidate && <Line label="Asset check">{status === 'checking' ? 'Checking' : check ? 'No active provision' : 'Not checked'}</Line>}
-    </>}
+    <span className={s.tipRows}>
+      {c ? <ProvisionStats c={c} checkedAt={c.at} /> : z ? <ZcStats t={t} zc={z} /> : b ? <BondStats b={b} metadata={metadata} checks={assetChecks} /> : check?.redeemed ? <RedeemedStats c={check} /> : <>
+        {t.name && <Line label="Name">{t.name}</Line>}
+        {t.ticker && t.ticker !== t.name && <Line label="Ticker">{t.ticker}</Line>}
+        <Line label="Amount">{t.decimals == null ? `${fmtInt(t.amount)} raw units` : fmtToken(t.amount, t.decimals, t.decimals)}</Line>
+        <Line label="Decimals">{t.decimals ?? 'Unknown'}</Line>
+        {candidate && <Line label="Asset check">{status === 'checking' ? 'Checking' : check ? 'No active provision' : 'Not checked'}</Line>}
+      </>}
+    </span>
+    {hint && <span className={s.tipNote}>{hint}.{minterNamed ? ' Its name was chosen by whoever minted it.' : ''}</span>}
     <span className={s.hoverId}>{t.tokenId}</span>
-    {to && <Link className={s.lookupLink} to={to}>{z ? (z.kind === 'bondUnit' || z.shares?.bondId ? 'View bond ↗' : 'View in SigmaFi ↗') : 'View provision details ↗'}</Link>}
+    {to && <Link className={s.tipLink} to={to}>{z ? (z.kind === 'bondUnit' || z.shares?.bondId ? 'View bond' : 'View in SigmaFi') : 'View provision details'} <Icon name="external" size={12} /></Link>}
   </span>;
 }

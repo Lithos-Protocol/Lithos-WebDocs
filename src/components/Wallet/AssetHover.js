@@ -2,8 +2,8 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import s from './styles.module.css';
 
-/** Position on opening only; portaling keeps details clear of cards and scrolling token menus. */
-export default function AssetHover({ children, details, className = '', enabled = true, focusable = true }) {
+/** Position on opening only; portaling keeps details clear of cards and scrolling token menus. `align` "center" centres the card on its trigger. */
+export default function AssetHover({ children, details, className = '', enabled = true, focusable = true, align = 'start' }) {
   const host = useRef(null);
   const panel = useRef(null);
   const timer = useRef(null);
@@ -16,9 +16,11 @@ export default function AssetHover({ children, details, className = '', enabled 
   useLayoutEffect(() => {
     if (!open || !host.current || !panel.current) return;
     const anchor = host.current.getBoundingClientRect();
-    const box = panel.current.getBoundingClientRect();
+    // Offset sizes ignore the fade-in transform, which would shrink a bounding box.
+    const box = { width: panel.current.offsetWidth, height: panel.current.offsetHeight };
     const naturalHeight = Math.max(box.height, panel.current.firstElementChild?.scrollHeight ?? 0) + 2;
-    const left = Math.max(12, Math.min(anchor.left, window.innerWidth - box.width - 12));
+    const start = align === 'center' ? anchor.left + anchor.width / 2 - box.width / 2 : anchor.left;
+    const left = Math.max(12, Math.min(start, window.innerWidth - box.width - 12));
     const below = Math.max(0, window.innerHeight - anchor.bottom - 20);
     const above = Math.max(0, anchor.top - 20);
     const down = below >= naturalHeight || below >= above;
@@ -52,4 +54,11 @@ export default function AssetHover({ children, details, className = '', enabled 
       {React.cloneElement(details, { tooltipId: id })}
     </span>, document.body)}
   </span>;
+}
+
+const HintText = ({ text, mono, tooltipId }) => <span className={`${s.hintText} ${mono ? s.hintMono : ''}`} role="tooltip" id={tooltipId}>{text}</span>;
+
+/** A short explanation in the hover cards' bubble, centred on what it explains. `mono` sets it as an id. */
+export function Hint({ text, mono, children, className = '' }) {
+  return <AssetHover details={<HintText text={text} mono={mono} />} align="center" className={`${s.hintHost} ${className}`}>{children}</AssetHover>;
 }

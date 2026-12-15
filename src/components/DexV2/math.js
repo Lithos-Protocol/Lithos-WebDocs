@@ -52,6 +52,10 @@ export const WAIT_CAUTION_VOL_BPS = 1000;
 export const WAIT_CAUTION_LITHOS_SHARE = 0.15;
 /** A range deeper than this many times a full-range pool is narrow. */
 export const NARROW_DEPTH = 20;
+/** Two separate public swaps are worth a warning only when they pay more than this over the Lithos route, in bps. */
+export const TWO_SWAP_WARN_GAP_BPS = 500;
+/** A new pool's starting price this far from the market, in bps, gets a warning. */
+export const PRICE_GAP_WARN_BPS = 500;
 
 /**
  * How many times deeper a range is than a full-range pool holding the same capital, at the middle of
@@ -258,6 +262,15 @@ export function ergValueOf(tokensMap, tokenId, displayAmount) {
   return v > 0 && Number.isFinite(displayAmount) ? displayAmount * v : 0;
 }
 
+/** Raw units of `tok` worth `nano` nanoERG at its ERG value, rounded up; null when no pool prices it. */
+export function nanoErgToRaw(nano, tok) {
+  if (tok?.tokenId === 'ERG') return big(nano);
+  const erg = tok?.erg || 0;
+  if (!(erg > 0)) return null;
+  const raw = (Number(nano) / 1e9 / erg) * 10 ** decimalsOf(tok);
+  return Number.isFinite(raw) ? BigInt(Math.ceil(raw)) : null;
+}
+
 export function fmtCompact(n) {
   if (n == null || !Number.isFinite(n)) return '—';
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
@@ -357,6 +370,40 @@ export function poolLiquidityErg(pool, tokensMap) {
   const yErg = (yTok?.erg || 0) * toNum(pool.realY, decimalsOf(yTok));
   if (xErg > 0 && yErg > 0) return xErg + yErg;
   return 2 * (xErg || yErg);
+}
+
+/**
+ * The market price of X in Y, display units, from V2 pools: the pool on the pair with the most real reserves,
+ * else both tokens' ERG values at pool midpoints. Null when no pool prices both.
+ */
+export function marketPrice(pools, tokensMap, tokenX, tokenY) {
+  let deepest = null;
+  let depth = 0n;
+  for (const p of pools || []) {
+    const same = p.tokenX === tokenX && p.tokenY === tokenY;
+    if (!same && !(p.tokenX === tokenY && p.tokenY === tokenX)) continue;
+    const d = big(p.realX) * big(p.realY);
+    if (d > depth) {
+      deepest = { pool: p, same };
+      depth = d;
+    }
+  }
+  if (deepest) {
+    const sp = poolSpotPrice(deepest.pool, tokensMap);
+    if (sp > 0) return { price: deepest.same ? sp : 1 / sp, pool: deepest.pool };
+  }
+  const xErg = tokensMap?.[tokenX]?.erg || 0;
+  const yErg = tokensMap?.[tokenY]?.erg || 0;
+  return xErg > 0 && yErg > 0 ? { price: xErg / yErg, pool: null } : null;
+}
+
+/**
+ * The share of a new full-range pool's deposit that arbitrage takes when the pool opens at `ratio` times the
+ * market price: (√r − 1)² / (1 + r), before fees. 2× or ½× loses about 5.7%.
+ */
+export function mispriceLoss(ratio) {
+  if (!(ratio > 0) || !Number.isFinite(ratio)) return 0;
+  return (Math.sqrt(ratio) - 1) ** 2 / (1 + ratio);
 }
 
 /**

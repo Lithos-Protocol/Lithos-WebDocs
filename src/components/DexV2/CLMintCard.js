@@ -4,7 +4,15 @@ import * as api from './api';
 import { dx } from './store';
 import { TokenModal } from './Overlays';
 import { Callout, Icon, Seg, TokenIcon } from './ui';
-import { Guardrails, PresetPicker, defaultPreset, guardrails, presetFeeStrings, suggestClPreset } from './presets';
+import {
+  Guardrails,
+  PresetPicker,
+  VolatilityLine,
+  defaultPreset,
+  guardrails,
+  presetFeeStrings,
+  suggestClPreset,
+} from './presets';
 import {
   MIN_RENT_NANO,
   big,
@@ -30,6 +38,11 @@ const CL_PRESETS = [
   ['full', 'Full', 0.1, 10],
 ];
 
+/** The label every new position gets, from its pair. The client keeps 64 characters. */
+const positionName = (tx, ty) => `LithosDexV2 ${tx.ticker}/${ty.ticker} CL position`.slice(0, 64);
+
+const fmtDepth = (d) => (d >= 10 ? Math.round(d) : d.toFixed(1));
+
 /**
  * Reusable 2-step concentrated liquidity (`LD2_PositionMint`) builder shared between
  * `/dex/v2/positions/new` (any pair) and `/dex/v2/pool` (`CL range` / `New CL` tab).
@@ -45,6 +58,8 @@ export default function CLMintCard({
   allowPairPick = false,
 }) {
   const [picking, setPicking] = useState(null);
+  // Presets or manual settings, never both on screen
+  const [setup, setSetup] = useState('presets');
   const [clPreset, setClPreset] = useState('wide');
   // A fee preset also sets the range: this many times deeper than full range, around spot
   const [presetDepthSel, setPresetDepthSel] = useState(null);
@@ -60,7 +75,6 @@ export default function CLMintCard({
   const [clPubPct, setClPubPct] = useState('3');
   const [clPaidPct, setClPaidPct] = useState('0.15');
   const [clCompoundPct, setClCompoundPct] = useState('0');
-  const [clName, setClName] = useState('');
   const [mintReqId, setMintReqId] = useState(null);
   const [mintedPosId, setMintedPosId] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -107,6 +121,17 @@ export default function CLMintCard({
     const d = defaultPreset(clPresets);
     if (d) applyFeePreset(d);
   }, [clPresets.length]);
+
+  const presetMode = setup === 'presets' && clPresets.length > 0;
+
+  // Back to presets: the picked preset, else the suggested or default one, sets the fees and recentres the range
+  const switchSetup = (v) => {
+    setSetup(v);
+    if (v !== 'presets') return;
+    const p =
+      clPresets.find((x) => x.id === feePreset) || clPresets.find((x) => x.id === suggestedId) || defaultPreset(clPresets);
+    if (p) applyFeePreset(p);
+  };
 
   // Seed Min / Max inputs whenever spot loads, pair changes, or a range or fee preset is clicked
   useEffect(() => {
@@ -231,7 +256,7 @@ export default function CLMintCard({
         virtualY: String(clCalc.virtualY),
         rentBuffer: String(MIN_RENT_NANO),
         policy,
-        name: (clName.trim() || `${tokX.ticker}/${tokY.ticker} CL`).slice(0, 64),
+        name: positionName(tokX, tokY),
         description: `Range ${fmtPrice(clMin)}–${fmtPrice(clMax)} ${tokY.ticker}/${tokX.ticker}`.slice(0, 256),
       });
       setMintReqId(res.requestBoxId);
@@ -304,7 +329,7 @@ export default function CLMintCard({
         <dl className={s.rows}>
           <div>
             <dt>Name</dt>
-            <dd>{activePendingMint.name || `${pmX.ticker}/${pmY.ticker} CL`}</dd>
+            <dd>{activePendingMint.name || positionName(pmX, pmY)}</dd>
           </div>
           <div>
             <dt>Funded reserves</dt>
@@ -378,63 +403,140 @@ export default function CLMintCard({
         </div>
       )}
 
-      <PresetPicker
-        kind="cl"
-        presets={clPresets}
-        value={feePreset}
-        onPick={applyFeePreset}
-        suggestedId={suggestedId}
-        vol={vol}
-      />
-
-      <div className={s.formField}>
-        <span className={s.popLabel}>Price range ({tokY.ticker} per {tokX.ticker})</span>
+      {clPresets.length > 0 && (
         <Seg
-          label="CL range preset"
-          className={`${s.segFull} ${s.rangePresets}`}
-          options={CL_PRESETS.map(([id, label]) => [id, label])}
-          value={clPreset}
-          onChange={(v) => {
-            setPresetDepthSel(null);
-            setClPreset(v);
-          }}
+          label="Position settings"
+          className={s.segFull}
+          options={[
+            ['presets', 'Presets'],
+            ['manual', 'Manual'],
+          ]}
+          value={presetMode ? 'presets' : 'manual'}
+          onChange={switchSetup}
         />
-      </div>
+      )}
 
-      <div className={s.twoCols}>
-        <div className={s.formField}>
-          <label htmlFor="cl-min" className={s.popLabel}>Min price</label>
-          <input
-            id="cl-min"
-            className={s.textIn}
-            inputMode="decimal"
-            value={clMinStr}
-            onChange={(e) => {
-              setClPreset(null);
-              setPresetDepthSel(null);
-              setClMinStr(e.target.value.replace(/[^0-9.]/g, ''));
-            }}
+      {presetMode ? (
+        <>
+          <PresetPicker
+            kind="cl"
+            presets={clPresets}
+            value={feePreset}
+            onPick={applyFeePreset}
+            suggestedId={suggestedId}
+            vol={vol}
           />
-        </div>
-        <div className={s.formField}>
-          <label htmlFor="cl-max" className={s.popLabel}>Max price</label>
-          <input
-            id="cl-max"
-            className={s.textIn}
-            inputMode="decimal"
-            value={clMaxStr}
-            onChange={(e) => {
-              setClPreset(null);
-              setPresetDepthSel(null);
-              setClMaxStr(e.target.value.replace(/[^0-9.]/g, ''));
-            }}
-          />
-        </div>
-      </div>
-      {depth >= 1 && (
-        <small className={s.fieldHint}>
-          About {depth >= 10 ? Math.round(depth) : depth.toFixed(1)}× the depth of a full-range pool with the same funds.
-        </small>
+          {clMin > 0 && clMax > clMin && (
+            <small className={s.fieldHint}>
+              Range {fmtPrice(clMin)} to {fmtPrice(clMax)} {tokY.ticker} per {tokX.ticker}, about {fmtDepth(depth)}× the
+              depth of a full-range pool with the same funds.
+            </small>
+          )}
+        </>
+      ) : (
+        <>
+          <div className={s.formField}>
+            <div className={s.formLabelRow}>
+              <span className={s.popLabel}>Price range ({tokY.ticker} per {tokX.ticker})</span>
+              <VolatilityLine vol={vol} />
+            </div>
+            <Seg
+              label="CL range preset"
+              className={`${s.segFull} ${s.rangePresets}`}
+              options={CL_PRESETS.map(([id, label]) => [id, label])}
+              value={clPreset}
+              onChange={(v) => {
+                setPresetDepthSel(null);
+                setClPreset(v);
+              }}
+            />
+          </div>
+
+          <div className={s.twoCols}>
+            <div className={s.formField}>
+              <label htmlFor="cl-min" className={s.popLabel}>Min price</label>
+              <input
+                id="cl-min"
+                className={s.textIn}
+                inputMode="decimal"
+                value={clMinStr}
+                onChange={(e) => {
+                  setClPreset(null);
+                  setPresetDepthSel(null);
+                  setClMinStr(e.target.value.replace(/[^0-9.]/g, ''));
+                }}
+              />
+            </div>
+            <div className={s.formField}>
+              <label htmlFor="cl-max" className={s.popLabel}>Max price</label>
+              <input
+                id="cl-max"
+                className={s.textIn}
+                inputMode="decimal"
+                value={clMaxStr}
+                onChange={(e) => {
+                  setClPreset(null);
+                  setPresetDepthSel(null);
+                  setClMaxStr(e.target.value.replace(/[^0-9.]/g, ''));
+                }}
+              />
+            </div>
+          </div>
+          {depth >= 1 && (
+            <small className={s.fieldHint}>About {fmtDepth(depth)}× the depth of a full-range pool with the same funds.</small>
+          )}
+
+          <div className={s.twoCols}>
+            <div className={s.formField}>
+              <label htmlFor="cl-prot" className={s.popLabel}>Protected fee %</label>
+              <input
+                id="cl-prot"
+                className={s.textIn}
+                value={clProtPct}
+                onChange={(e) => {
+                  setFeePreset(null);
+                  setClProtPct(e.target.value);
+                }}
+              />
+            </div>
+            <div className={s.formField}>
+              <label htmlFor="cl-pub" className={s.popLabel}>Public fee % (0.10–5.00)</label>
+              <input
+                id="cl-pub"
+                className={s.textIn}
+                value={clPubPct}
+                onChange={(e) => {
+                  setFeePreset(null);
+                  setClPubPct(e.target.value);
+                }}
+              />
+            </div>
+            <div className={s.formField}>
+              <label htmlFor="cl-paid" className={s.popLabel}>Paid-out % (≤ prot)</label>
+              <input
+                id="cl-paid"
+                className={s.textIn}
+                value={clPaidPct}
+                onChange={(e) => {
+                  setFeePreset(null);
+                  setClPaidPct(e.target.value);
+                }}
+              />
+            </div>
+            <div className={s.formField}>
+              <label htmlFor="cl-comp" className={s.popLabel}>Compound share %</label>
+              <input
+                id="cl-comp"
+                className={s.textIn}
+                value={clCompoundPct}
+                onChange={(e) => {
+                  setFeePreset(null);
+                  setClCompoundPct(e.target.value);
+                }}
+              />
+            </div>
+          </div>
+        </>
       )}
 
       {needsX && (
@@ -496,69 +598,6 @@ export default function CLMintCard({
           </div>
         </div>
       )}
-
-      <div className={s.twoCols}>
-        <div className={s.formField}>
-          <label htmlFor="cl-prot" className={s.popLabel}>Protected fee %</label>
-          <input
-            id="cl-prot"
-            className={s.textIn}
-            value={clProtPct}
-            onChange={(e) => {
-              setFeePreset(null);
-              setClProtPct(e.target.value);
-            }}
-          />
-        </div>
-        <div className={s.formField}>
-          <label htmlFor="cl-pub" className={s.popLabel}>Public fee % (0.10–5.00)</label>
-          <input
-            id="cl-pub"
-            className={s.textIn}
-            value={clPubPct}
-            onChange={(e) => {
-              setFeePreset(null);
-              setClPubPct(e.target.value);
-            }}
-          />
-        </div>
-        <div className={s.formField}>
-          <label htmlFor="cl-paid" className={s.popLabel}>Paid-out % (≤ prot)</label>
-          <input
-            id="cl-paid"
-            className={s.textIn}
-            value={clPaidPct}
-            onChange={(e) => {
-              setFeePreset(null);
-              setClPaidPct(e.target.value);
-            }}
-          />
-        </div>
-        <div className={s.formField}>
-          <label htmlFor="cl-comp" className={s.popLabel}>Compound share %</label>
-          <input
-            id="cl-comp"
-            className={s.textIn}
-            value={clCompoundPct}
-            onChange={(e) => {
-              setFeePreset(null);
-              setClCompoundPct(e.target.value);
-            }}
-          />
-        </div>
-      </div>
-
-      <div className={s.formField}>
-        <label htmlFor="cl-name" className={s.popLabel}>Position label (optional, ≤ 64 chars)</label>
-        <input
-          id="cl-name"
-          className={s.textIn}
-          maxLength={64}
-          placeholder={`${tokX.ticker}/${tokY.ticker} CL`}
-          value={clName}
-          onChange={(e) => setClName(e.target.value)}
-        />
-      </div>
 
       <Guardrails items={warnings} />
 

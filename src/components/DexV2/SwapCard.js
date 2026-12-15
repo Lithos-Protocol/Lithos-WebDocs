@@ -3,7 +3,7 @@ import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, Modal, Seg, TokenIcon } from './ui';
 import { ReviewModal, TokenModal } from './Overlays';
-import { RouteCompare, RoutingFeeNote } from './RouteCompare';
+import { RouteCompare, RoutingFeeNote, netCompare, routeWarnings } from './RouteCompare';
 import {
   DEFAULT_LIMIT_EXPIRY_BLOCKS,
   DEFAULT_LIMIT_FILLS,
@@ -22,6 +22,7 @@ import {
   fmtRaw,
   lessSlippage,
   limitMinOutFromPrice,
+  nanoErgToRaw,
   parseRaw,
   poolSpotPrice,
   rawToInputStr,
@@ -1026,6 +1027,14 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
           const impactEst =
             inErg > 0 && outErg > 0 ? Math.max(0, Math.round((1 - outErg / (inErg * (1 - approxFeeFrac))) * 10000)) : 0;
 
+          // The public fee in tokenOut, at the rate the client valued the Lithos fee, else at pool midpoints
+          const tierOut = big(chainPlan.tierValueOut ?? 0);
+          const pubFeeOut =
+            execLitPerTier === 0n && execErgPerTier > 0n && tierOut > 0n
+              ? ceilDiv(tierOut * st.params.publicExecFeeErg, execErgPerTier)
+              : nanoErgToRaw(st.params.publicExecFeeErg, tokOut);
+          const compare = netCompare(chainPlan, pubFeeOut);
+
           prot = {
             tokenIn: tin,
             tokenOut: tout,
@@ -1052,16 +1061,8 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
               chainPlan.chain?.effectiveTargetBps != null ? Number(chainPlan.chain.effectiveTargetBps) : null,
             v2ShareBps: chainPlan.chain?.v2ShareBps != null ? Number(chainPlan.chain.v2ShareBps) : null,
             routingCostRaw: big(chainPlan.chain?.routingCost ?? 0),
-            compare:
-              chainPlan.lithosNetOut != null
-                ? {
-                    lithosNetOut: big(chainPlan.lithosNetOut),
-                    bestDirectOut: chainPlan.bestDirectOut != null ? big(chainPlan.bestDirectOut) : null,
-                    manualTwoSwapOut: chainPlan.manualTwoSwapOut != null ? big(chainPlan.manualTwoSwapOut) : null,
-                    manualVia: chainPlan.manualTwoSwapVia ?? null,
-                  }
-                : null,
-            warnings: Array.isArray(chainPlan.warnings) ? chainPlan.warnings : [],
+            compare,
+            warnings: routeWarnings(chainPlan.warnings, compare, st),
             rawChainPlan: chainPlan,
             venues: chainPlan.chain?.venues || [],
           };

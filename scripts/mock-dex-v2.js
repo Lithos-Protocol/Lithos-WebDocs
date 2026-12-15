@@ -126,6 +126,93 @@ function fromRaw(raw, tokenId) {
   return Number(BigInt(raw)) / 10 ** dec;
 }
 
+/* NFTs the Wallet page describes: a first-generation LD-NFT, V2 owner NFTs and CL position units, and ZC bond,
+ * share and wrap receipt tokens. NFT_META names them as the node would. */
+const NFT = {
+  v1: detHex('ld-nft:v1:1'), // in the wallet, raw
+  v1Wrapped: detHex('ld-nft:v1:wrapped'), // inside wrap 1
+  v2Wrapped: detHex('owner-nft:hub:wrapped'), // inside wrap 2
+  bondUnit: detHex('zc:bond-unit:1'),
+  sharedBond: detHex('zc:bond-unit:2'), // the bond the shares split; not in the wallet
+  shares: detHex('zc:shares:1'),
+  wrap1: detHex('zc:wrap:1'),
+  wrap2: detHex('zc:wrap:2'),
+};
+const NFT_META = {
+  [NFT.v1]: { name: `LD-NFT-${NFT.v1.slice(0, 6)}`, decimals: 0 },
+  [NFT.bondUnit]: { name: `ZCS-Bond-${NFT.bondUnit.slice(0, 6)}`, decimals: 0 },
+  [NFT.sharedBond]: { name: `ZCS-Bond-${NFT.sharedBond.slice(0, 6)}`, decimals: 0 },
+  [NFT.shares]: { name: `ZCS-Shares-${NFT.sharedBond.slice(0, 6)}`, decimals: 6 },
+  [NFT.wrap1]: { name: `ZCS-Wrap-${NFT.v1Wrapped.slice(0, 6)}`, decimals: 0 },
+  [NFT.wrap2]: { name: `ZCS-Wrap-${NFT.v2Wrapped.slice(0, 6)}`, decimals: 0 },
+  [detHex('owner-nft:hub:1')]: { name: 'LithosDex V2 provision', decimals: 0 },
+  [detHex('owner-nft:lit-sigusd:1')]: { name: 'LithosDex V2 provision', decimals: 0 },
+  [detHex('pool:cl:erg-lit-1')]: { name: 'ERG/LIT ±20% band', decimals: 0 },
+  [detHex('pool:cl:erg-lit-2')]: { name: 'ERG/LIT range 500–610', decimals: 0 },
+};
+
+/** `POST /dex/provisions/nft` for the first-generation LD-NFTs: an ERG/LIT provision each. */
+function v1ProvisionAnswer(tokenId) {
+  const h = state.height;
+  const lit = TOKEN_META[IDS.LIT];
+  const shares = tokenId === NFT.v1 ? 8_400_000n : 3_100_000n;
+  const supply = 1_000_000_000n;
+  const rx = toRaw(5200, 'ERG'), ry = toRaw(2_144_000, IDS.LIT);
+  return {
+    tokenId,
+    provisionNft: true,
+    pool: {
+      poolNFT: detHex('v1-pool:erg-lit'), kind: 'n2t', utxoId: detHex('v1-pool-box:erg-lit'), inclusionHeight: h - 3,
+      tokenX: { tokenId: 'ERG', name: 'Ergo', ticker: 'ERG', decimals: 9, verified: true },
+      tokenY: { tokenId: IDS.LIT, name: lit.name, ticker: lit.ticker, decimals: lit.decimals, verified: true },
+      reservesX: String(rx), reservesY: String(ry), pendingX: '0', pendingY: '0',
+    },
+    provision: {
+      boxId: detHex(`v1-prov:${tokenId}`), ownerNFT: tokenId, shares: String(shares), entryX: '0', entryY: '0',
+      value: '2000000', shareOfSupply: Number(shares) / Number(supply),
+      claimableX: String(toRaw(tokenId === NFT.v1 ? 0.62 : 0.21, 'ERG')), claimableY: String(toRaw(tokenId === NFT.v1 ? 255.4 : 88.1, IDS.LIT)),
+      awaitingFlush: false,
+    },
+    amountX: String((rx * shares) / supply),
+    amountY: String((ry * shares) / supply),
+    minted: { height: h - 30500, shares: String(shares), amountX: String(toRaw(40, 'ERG')), amountY: String(toRaw(16_000, IDS.LIT)), genesis: false },
+    lastClaimedHeight: h - 4200,
+    refreshableHeight: h + 758000,
+  };
+}
+
+/** `POST /sigmafi/zc/assets` answers for the ZC tokens: two live bonds, shares of one, and two wrap receipts. */
+function zcAssetAnswer(id, h) {
+  const bond = (assetId, market, principal, repayment, days, collateral, coverBps) => ({
+    assetId, stateBoxId: detHex(`zc-state:${assetId}`), stateCreated: h - 9000, state: 'live', market,
+    borrowerHash: detHex('zc-borrower'), principal, repayment, start: h - 9000, maturity: h + days * 720, timing: 'fixed',
+    reserveNanoErg: '50000000', collateral,
+    rule: { kind: 'oracle', hash: detHex('zc-rule'), ratioBps: 15000, oracleAge: 60 }, coverBps,
+    recollateralizeFrom: h - 8280, refreshFrom: h + 780000, origin: { orderBoxId: detHex(`zc-order:${assetId}`), contract: 'Order', fillTxId: detHex(`zc-fill:${assetId}`), height: h - 9000 },
+    settlement: null, pending: false, mine: false, borrowedByMe: false, checks: [],
+  });
+  const info = (kind, extra) => ({ id, name: NFT_META[id].name, decimals: NFT_META[id].decimals, verified: true, kind,
+    bond: null, shares: null, wrap: null, provision: null, displayPrice: null, ...extra });
+  const wrap = (token) => ({ receiptId: id, token, amount: '1', vaultBoxId: detHex(`zc-wrap-vault:${id}`), state: 'wrapped', refreshFrom: h + 690000 });
+  switch (id) {
+    case NFT.bondUnit:
+      return info('bondUnit', { bond: bond(id, 'SigUSD', '12000', '12450', 74,
+        { nanoErg: String(toRaw(185, 'ERG')), tokens: [] }, 19100) });
+    case NFT.sharedBond:
+      return info('bondUnit', { bond: bond(id, 'ERG', String(toRaw(400, 'ERG')), String(toRaw(418, 'ERG')), 151,
+        { nanoErg: '1000000', tokens: [{ tokenId: IDS.SIGUSD, amount: '78000' }, { tokenId: IDS.RSBTC, amount: '420000' }] }, 23400) });
+    case NFT.shares:
+      return info('shares', { shares: { tokenId: id, bondId: NFT.sharedBond, mint: 'FractionalMint', type: 'selective',
+        shareCount: '100000000', decimals: 6, auction: null, checks: [] } });
+    case NFT.wrap1:
+      return info('wrapReceipt', { wrap: wrap(NFT.v1Wrapped) });
+    case NFT.wrap2:
+      return info('wrapReceipt', { wrap: wrap(NFT.v2Wrapped) });
+    default:
+      return null;
+  }
+}
+
 function canonicalOrder(a, b) {
   if (a === 'ERG') return [a, b, false];
   if (b === 'ERG') return [b, a, true];
@@ -362,8 +449,8 @@ function createInitialState() {
   const wallet = {
     primaryAddress: '9fMockLithosDexV2WalletAddress7q8k3p5r9t2w4x6y',
     nanoErgs: toRaw(1204.52, 'ERG'),
-    reservedBoxes: 0,
-    reservedNanoErgs: 0n,
+    reservedBoxes: 2,
+    reservedNanoErgs: toRaw(0.52, 'ERG'),
     tokens: {
       [IDS.LIT]: toRaw(18250.4, IDS.LIT),
       [IDS.SIGUSD]: toRaw(312.5, IDS.SIGUSD),
@@ -372,6 +459,17 @@ function createInitialState() {
       [IDS.RSN]: toRaw(4200, IDS.RSN),
       [IDS.RSETH]: toRaw(0.15, IDS.RSETH),
       [IDS.MEME]: toRaw(25000, IDS.MEME),
+      // V2 owner NFTs and CL position units: single, indivisible and off the verified list
+      [detHex('owner-nft:hub:1')]: 1n,
+      [detHex('owner-nft:lit-sigusd:1')]: 1n,
+      [clInRangeId]: 1n,
+      [clOutRangeId]: 1n,
+      // A raw first-generation LD-NFT, a ZC bond unit, a quarter of a bond's shares and two wrap receipts
+      [NFT.v1]: 1n,
+      [NFT.bondUnit]: 1n,
+      [NFT.shares]: 25_000_000n,
+      [NFT.wrap1]: 3n,
+      [NFT.wrap2]: 3n,
     },
   };
 
@@ -388,6 +486,17 @@ function createInitialState() {
       ownedByWallet: true,
     },
     {
+      // Inside ZC wrap 2, so the wallet holds its receipt, not its owner NFT
+      provisionBoxId: detHex('prov:hub:wrapped'),
+      poolId: hubId,
+      ownerId: NFT.v2Wrapped,
+      shares: 4_000_000_000n,
+      accruedX: toRaw(0.311, 'ERG'),
+      accruedY: toRaw(126.4, IDS.LIT),
+      creationHeight: height - 61000,
+      ownedByWallet: false,
+    },
+    {
       provisionBoxId: detHex('prov:lit-sigusd:1'),
       poolId: litSigUsdId,
       ownerId: detHex('owner-nft:lit-sigusd:1'),
@@ -401,8 +510,9 @@ function createInitialState() {
   // Align accruedX/Y to canonical tokenX/tokenY of litSigUsd pool
   const lsPool = pools.find((p) => p.poolId === litSigUsdId);
   if (lsPool.tokenX === IDS.LIT) {
-    provisions[1].accruedX = toRaw(4120.5, IDS.LIT);
-    provisions[1].accruedY = toRaw(12.4, IDS.SIGUSD);
+    const ls = provisions.find((pr) => pr.poolId === litSigUsdId);
+    ls.accruedX = toRaw(4120.5, IDS.LIT);
+    ls.accruedY = toRaw(12.4, IDS.SIGUSD);
   }
 
   // Live rollup fee auctions
@@ -1474,7 +1584,7 @@ async function sigmaAuctionRoute(req, path) {
   if (path === '/sigmafi/zc/info') return [200, { at, deployed: true, defaults: {}, oracle: { refreshPending: false } }];
   if (path === '/sigmafi/zc/auctions') return [200, { at, lots: lots.map(sale), vaults: vaults.map(liquidation) }];
   const body = await readJsonBody(req);
-  if (path === '/sigmafi/zc/assets') return [200, { tokens: Object.fromEntries(body.tokenIds.map(id => [id, TOKEN_META[id] || {}])) }];
+  if (path === '/sigmafi/zc/assets') return [200, { at, tokens: Object.fromEntries(body.tokenIds.map(id => [id, zcAssetAnswer(id, h) ?? TOKEN_META[id] ?? {}])) }];
   const match = /^\/sigmafi\/zc\/(lots|vaults|boxes)(?:\/([a-f0-9]{64})\/(buy|cancel))?(\/check)?$/.exec(path);
   if (!match || req.method !== 'POST') throw httpErr(404, 'Unknown mock SigmaFi route');
   const [, kind, id, op, check] = match;
@@ -1576,7 +1686,7 @@ async function handle(req, url) {
         tokens: Object.entries(state.wallet.tokens)
           .filter(([, amt]) => amt > 0n)
           .map(([tokenId, amt]) => {
-            const m = TOKEN_META[tokenId] ?? { name: tokenId.slice(0, 8), ticker: tokenId.slice(0, 6), decimals: 0, verified: false };
+            const m = TOKEN_META[tokenId] ?? NFT_META[tokenId] ?? { name: tokenId.slice(0, 8), ticker: tokenId.slice(0, 6), decimals: 0, verified: false };
             return {
               tokenId,
               amount: String(amt),
@@ -1589,6 +1699,56 @@ async function handle(req, url) {
       },
     ];
   }
+
+  // Wallet page: coinbase rewards, the arb stake and the asset checks, so /wallet runs against this mock
+  if (path.startsWith('/wallet/rewards') || path.startsWith('/wallet/arb')) {
+    checkAuth(req);
+    const w = state.wallet;
+    w.rewards ??= { boxes: 3, unlockedBoxes: 2, unlockedNanoErgs: 1_284_000_000n, totalNanoErgs: 1_926_000_000n };
+    w.arb ??= { nanoErgs: 2_000_000_000n, boxes: 1, enabled: true, paused: false };
+    const r = w.rewards;
+    const arb = () => ({
+      address: '9hMockLithosArbStakeAddress4m2n8p6q1r3s5t7v9w',
+      nanoErgs: String(w.arb.nanoErgs),
+      boxes: w.arb.nanoErgs > 0n ? w.arb.boxes : 0,
+      stakeNanoErgs: String(w.arb.enabled && !w.arb.paused && w.arb.nanoErgs > 0n ? 1_000_000_000n : 0n),
+      targetNanoErgs: '1000000000',
+      enabled: w.arb.enabled,
+      paused: w.arb.paused,
+    });
+    if (method === 'GET' && path === '/wallet/rewards') {
+      return [200, { boxes: r.boxes, unlockedBoxes: r.unlockedBoxes, unlockedNanoErgs: String(r.unlockedNanoErgs),
+        totalNanoErgs: String(r.totalNanoErgs), blocksUntilFirstUnlock: r.boxes > r.unlockedBoxes ? 214 : null }];
+    }
+    if (method === 'POST' && path === '/wallet/rewards/claim') {
+      const claimed = r.unlockedNanoErgs - MIN_FEE;
+      creditWallet('ERG', claimed);
+      const out = { claimedNanoErgs: String(claimed), claims: [{ txId: nextHex('claim'), nanoErgs: String(claimed), boxes: r.unlockedBoxes, outcome: 'accepted' }] };
+      r.totalNanoErgs -= r.unlockedNanoErgs;
+      r.boxes -= r.unlockedBoxes;
+      r.unlockedNanoErgs = 0n;
+      r.unlockedBoxes = 0;
+      return [200, out];
+    }
+    if (method === 'GET' && path === '/wallet/arb') return [200, arb()];
+    if (method === 'POST' && path === '/wallet/arb/reclaim') {
+      const sent = w.arb.nanoErgs;
+      creditWallet('ERG', sent - MIN_FEE);
+      w.arb.nanoErgs = 0n;
+      w.arb.paused = true;
+      return [200, { outcome: 'accepted', txId: nextHex('reclaim'), nanoErgs: String(sent), remainingBoxes: 0 }];
+    }
+    if (method === 'POST' && path === '/wallet/arb/resume') {
+      w.arb.paused = false;
+      return [200, arb()];
+    }
+  }
+  if (method === 'POST' && path === '/dex/provisions/nft') {
+    const body = await readJsonBody(req);
+    return [200, { nfts: (body.tokenIds || []).map((tokenId) =>
+      tokenId === NFT.v1 || tokenId === NFT.v1Wrapped ? v1ProvisionAnswer(tokenId) : { tokenId, provisionNft: false }) }];
+  }
+  if (method === 'POST' && path === '/sigmafi/old/assets') return [200, []];
 
   // ── GET /dex/v2/status ──────────────────────────────────────────────
   if (method === 'GET' && path === '/dex/v2/status') {

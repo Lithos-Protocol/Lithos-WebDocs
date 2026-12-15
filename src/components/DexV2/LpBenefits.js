@@ -23,7 +23,7 @@ export default function LpBenefitsModal({ st, onClose }) {
     [
       'Crossing fee',
       `${fmtBps(p.cowLpFeeBps)} per side`,
-      'When orders cross each other. Paid to the V2 pools on the pair.',
+      'When orders cross each other. Paid to the V2 pools on the pair. The orders fill each other, so pools earn it without their reserves moving: no impermanent loss.',
     ],
     [
       'Routing fee',
@@ -57,7 +57,7 @@ export default function LpBenefitsModal({ st, onClose }) {
             </div>
           ))}
         </dl>
-        <p className={s.benefitFoot}>The settlement sets these rates for every pool. A vote can change them.</p>
+        <p className={s.benefitFoot}>These benefits apply only to LithosDex V2 Pools and CL positions.</p>
       </section>
 
       <section className={s.benefitSec}>

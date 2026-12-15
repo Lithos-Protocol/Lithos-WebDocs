@@ -1,31 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Layout from '@theme/Layout';
-import Link from '@docusaurus/Link';
-import FlowField, { cubeBetween } from '@site/src/components/FlowField';
-import m from '../Mining/styles.module.css';
-import s from './styles.module.css';
+import d from '../DexV2/dexv2.module.css';
+import { Callout, Icon, Pager, Seg, Tag } from '../DexV2/ui';
+import w from './wallet.module.css';
 import * as api from './api';
 import useAutoRefresh from '../Dex/useAutoRefresh';
-import { Alert, Spinner, GearIcon, TxResult } from '../Dex/ui';
 import { fmtErg, fmtErgAmount, fmtToken, fmtTokenAmount, fmtInt, shortId, big } from '../Dex/format';
-import { pairLabel } from '../Dex/pools';
-import { Pager, PageSize, usePaged } from '../Extensions/ui';
-import SettingsPanel from './SettingsPanel';
-import TokenIcon, { PairIcons, TrustBadge, tokenLabel } from './TokenIcon';
-import { CopyButton, KeyGate, FilterChips } from './ui';
+import WalletSettingsModal from './SettingsModal';
+import TokenIcon, { TRUST, tokenLabel } from './TokenIcon';
 import TokenHover from './AssetDetails';
-import AssetHover from './AssetHover';
+import AssetHover, { Hint } from './AssetHover';
+import { AssetCard, AssetMark, assetHref, clPosition, v1Provision, v2Provision, wrapReceipt, zcBond } from './AssetCards';
+import * as v2api from '../DexV2/api';
 import AssetLink from './AssetLink';
 import BondIcon from './BondIcon';
 import { bondState } from '../SigmaFi/bond';
-
-const BAND_LINES = [46, 89, 130, 169, 206, 243, 280];
 
 /** Above this many distinct tokens, provision NFTs are checked only when asked. */
 const AUTO_CHECK_MAX_TOKENS = 100;
 
 /** How old a provision NFT's stats get before the next balance read checks it again. */
 const RECHECK_MS = 5 * 60 * 1000;
+
+const PAGE_SIZES = [10, 25, 50, 100, 200, 300];
 
 /** A single, indivisible token off the verified list: the only kind that can be a provision NFT. */
 const isNftCandidate = (t) => !t.verified && big(t.amount) === 1n && (t.decimals == null || t.decimals === 0);
@@ -113,10 +110,12 @@ const zcNamed = (t) => typeof t.name === 'string' && t.name.startsWith('ZCS-');
 
 /**
  * SigmaFi ZC checks, once per token id per API key while the page is open: every token off the verified list with
- * `auto`, only those named like ZC tokens without it. A client that cannot answer leaves them unmarked.
+ * `auto`, only those named like ZC tokens without it. A share token's bond is asked for too, so its card can show
+ * the bond's terms. `height` is the chain height of the latest answer. A client that cannot answer leaves them
+ * unmarked.
  */
 function useZcChecks(tokens, auto, apiKey) {
-  const [zc, setZc] = useState({});
+  const [zc, setZc] = useState({ tokens: {}, height: 0 });
   const asked = useRef(new Set());
   const lastKey = useRef(apiKey ?? '');
   useEffect(() => {
@@ -125,7 +124,7 @@ function useZcChecks(tokens, auto, apiKey) {
     if (lastKey.current !== key) {
       lastKey.current = key;
       asked.current.clear();
-      setZc({});
+      setZc({ tokens: {}, height: 0 });
     }
     const due = tokens
       .filter((t) => !t.verified && (auto || zcNamed(t)) && !asked.current.has(t.tokenId))
@@ -133,15 +132,23 @@ function useZcChecks(tokens, auto, apiKey) {
     if (!due.length) return () => { active = false; };
     due.forEach((id) => asked.current.add(id));
     (async () => {
-      for (let i = 0; i < due.length; i += api.ZC_LOOKUP_MAX) {
+      while (due.length) {
         let answer;
         try {
-          answer = await api.lookupZcAssets(due.slice(i, i + api.ZC_LOOKUP_MAX));
+          answer = await api.lookupZcAssets(due.splice(0, api.ZC_LOOKUP_MAX));
         } catch {
           return;
         }
         if (!active) return;
-        setZc((prev) => ({ ...prev, ...answer?.tokens }));
+        const found = answer?.tokens ?? {};
+        for (const info of Object.values(found)) {
+          const bondId = info?.kind === 'shares' && info.verified ? info.shares?.bondId : null;
+          if (bondId && !asked.current.has(bondId)) {
+            asked.current.add(bondId);
+            due.push(bondId);
+          }
+        }
+        setZc((prev) => ({ tokens: { ...prev.tokens, ...found }, height: answer?.at?.height ?? prev.height }));
       }
     })();
     return () => { active = false; };
@@ -149,13 +156,69 @@ function useZcChecks(tokens, auto, apiKey) {
   return zc;
 }
 
-const ZC_STATUS = { bondUnit: 'zcBondUnit', shares: 'zcShares', wrapReceipt: 'zcWrap' };
-const ZC_SUB = { zcBondUnit: 'Bond unit', zcShares: 'Bond shares', zcWrap: 'Wrap receipt' };
+/**
+ * This wallet's LithosDex V2 full-range provisions and CL positions, keyed by the token id of the NFT that owns
+ * each: a provision's `ownerId`, a CL position's id (its owner unit). Read again with each balance read. A list
+ * the client cannot give keeps what it gave last.
+ */
+function useV2Holdings(tokens, apiKey) {
+  const [held, setHeld] = useState({ provisions: {}, positions: {} });
+  useEffect(() => {
+    if (!tokens.length) return undefined;
+    let active = true;
+    Promise.allSettled([v2api.listHubProvisions(), v2api.listPositions()]).then(([p, c]) => {
+      if (!active) return;
+      setHeld((prev) => ({
+        provisions: p.status === 'fulfilled' ? Object.fromEntries((p.value?.provisions ?? []).map((pr) => [pr.ownerId, pr])) : prev.provisions,
+        positions: c.status === 'fulfilled' ? Object.fromEntries((c.value?.positions ?? []).map((pos) => [pos.positionId, pos])) : prev.positions,
+      }));
+    });
+    return () => { active = false; };
+  }, [tokens, apiKey]);
+  return held;
+}
 
-/** A token's standing: the verified list first, then what the provision, ZC and bond checks found. */
-function statusOf(t, check, pending, zc) {
+/**
+ * What the NFT inside each ZC wrap receipt is. A first-generation provision NFT goes through `checkNft`; anything
+ * else is asked of `GET /dex/v2/positions/lookup/{id}`, which knows V2 owner NFTs and CL positions. Once per id.
+ */
+function useWrappedLookups(ids, checkNft) {
+  const [found, setFound] = useState({});
+  const asked = useRef(new Set());
+  useEffect(() => {
+    const due = ids.filter((id) => !asked.current.has(id));
+    if (!due.length) return;
+    due.forEach((id) => asked.current.add(id));
+    checkNft(due);
+    due.forEach((id) => {
+      v2api.lookupPosition(id).then((answer) => setFound((prev) => ({ ...prev, [id]: answer })), () => {});
+    });
+  }, [ids, checkNft]);
+  return found;
+}
+
+/** Tickers and decimals for pool tokens: the client's verified list, then what this wallet holds. */
+function useTokenMeta(tokens) {
+  const [verified, setVerified] = useState({});
+  useEffect(() => {
+    let active = true;
+    api.getVerifiedTokens().then(
+      (r) => active && setVerified(Object.fromEntries((r?.tokens ?? []).map((t) => [t.tokenId, t]))),
+      () => {},
+    );
+    return () => { active = false; };
+  }, []);
+  return useMemo(() => ({ ...verified, ...Object.fromEntries(tokens.map((t) => [t.tokenId, t])) }), [verified, tokens]);
+}
+
+const ZC_STATUS = { bondUnit: 'zcBondUnit', shares: 'zcShares', wrapReceipt: 'zcWrap' };
+const V2_STATUS = { v2provision: 'v2provision', clPosition: 'clPosition' };
+
+/** A token's standing: the verified list first, then what the provision, V2, ZC and bond checks found. */
+function statusOf(t, check, pending, zc, asset) {
   if (t.verified) return 'verified';
   if (check?.provisionNft) return 'provision';
+  if (V2_STATUS[asset?.kind]) return V2_STATUS[asset.kind];
   if (zc?.verified && ZC_STATUS[zc.kind]) return ZC_STATUS[zc.kind];
   if (check?.bond?.bondAsset && check.bond.verified) return 'bond';
   if (check?.bond && (check.bond.bondAsset || t.name === 'SigmaFi ZC-Bond')) return 'fakeBond';
@@ -166,276 +229,104 @@ function statusOf(t, check, pending, zc) {
   return 'unverified';
 }
 
+const TRUST_TONE = { trustVerified: 'good', trustUnverified: 'plain', trustUnsafe: 'bad', trustProvision: 'prot', trustBond: 'ask' };
+
+/** The token's standing as a tag in the app's palette: mint verified, sky LithosDex, lavender SigmaFi, rose fake.
+ * Hovering it explains the standing, unless `hint` is off (the token's own card already says it). */
+function TrustTag({ status, hint = true }) {
+  const meta = TRUST[status] ?? TRUST.unverified;
+  const tag = (
+    <Tag tone={TRUST_TONE[meta.cls] ?? 'plain'}>
+      {meta.glyph === '✓' && <Icon name="check" size={11} stroke={2.6} />}
+      {meta.glyph === '!' && <Icon name="alert" size={11} stroke={2.2} />}
+      {meta.label}
+    </Tag>
+  );
+  return hint ? <Hint text={meta.hint}>{tag}</Hint> : tag;
+}
+
+/** Copies `text`, then shows a tick for a moment. Does nothing visible where the clipboard is blocked. */
+function CopyButton({ text, title }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable: the text is still selectable */
+    }
+  };
+  return (
+    <button type="button" className={`${w.copy} ${copied ? w.copied : ''}`} onClick={copy} title={copied ? 'Copied' : title} aria-label={title}>
+      <Icon name={copied ? 'check' : 'copy'} size={14} stroke={copied ? 2.4 : 1.8} />
+    </button>
+  );
+}
+
+const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n === 1 ? one : many}`;
+
 /** A token's balance at its decimals, or in raw units when the node does not know them. */
 function Balance({ t }) {
   if (t.decimals == null) {
     return (
-      <span className={s.amount} title="Decimals unknown: raw units">
-        {fmtInt(t.amount)} <span className={s.unit}>units</span>
-      </span>
+      <Hint text="The node does not know this token's decimals, so this is its raw amount.">
+        {fmtInt(t.amount)}&nbsp;<span className={w.unit}>units</span>
+      </Hint>
     );
   }
-  return (
-    <span className={s.amount} title={fmtToken(t.amount, t.decimals, t.decimals)}>
-      {fmtTokenAmount(t.amount, t.decimals, 4)}
-    </span>
-  );
+  const shown = fmtTokenAmount(t.amount, t.decimals, 4);
+  const exact = fmtToken(t.amount, t.decimals, t.decimals);
+  return exact === shown ? <span>{shown}</span> : <Hint text={`Exactly ${exact}`}>{shown}</Hint>;
 }
 
-function Kpi({ label, children, sub, icon }) {
+/** The spendable balance with what else the wallet holds, and the primary address. */
+function BalanceCard({ balances, arb, verifiedCount }) {
+  const tokens = balances.tokens ?? [];
   return (
-    <div className={s.kpi}>
-      <div className={m.label}>{label}</div>
-      <div className={s.kpiValue}>
-        {icon}
-        {children}
+    <section className={`${d.card} ${w.balance}`} aria-label="Balance">
+      <span className={d.eyebrow}>Spendable</span>
+      <div className={w.bigNum}>
+        <TokenIcon tokenId="ERG" size={30} />
+        {fmtErgAmount(balances.nanoErgs, 4)} <small>ERG</small>
       </div>
-      {sub && <div className={s.kpiSub}>{sub}</div>}
-    </div>
-  );
-}
-
-const FILTERS = {
-  all: () => true,
-  verified: (t) => t.verified,
-  unverified: (t) => !t.verified,
-  nft: isNftCandidate,
-};
-
-/**
- * The provision NFT controls: the automatic check, what is in flight or failed, and with the automatic check off,
- * selecting single-unit tokens and checking them in one request per 100.
- */
-function NftBar({ auto, onAuto, nft, unchecked, selected, setSelected }) {
-  const named = unchecked.filter(ldNamed);
-  const checkSelected = () => {
-    nft.check([...selected]);
-    setSelected(new Set());
-  };
-  return (
-    <div className={s.nftBar}>
-      <label className={s.checkLabel}>
-        <input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} />
-        Check provision NFTs automatically
-      </label>
-      {nft.pending.size > 0 ? (
-        <span className={s.nftNote}>
-          <Spinner /> Checking {fmtInt(nft.pending.size)} token{nft.pending.size === 1 ? '' : 's'}…
-        </span>
-      ) : nft.error ? (
-        <span className={s.nftNote}>
-          Check failed: {nft.error}
-          <button className={s.ghostBtn} type="button" onClick={nft.retry}>
-            Retry
-          </button>
-        </span>
-      ) : (
-        !auto &&
-        unchecked.length > 0 && (
-          <span className={s.nftNote}>
-            {fmtInt(unchecked.length)} single-unit token{unchecked.length === 1 ? '' : 's'} not checked
+      <div className={w.stats}>
+        <div>
+          <span className={w.statLabel}>Held for transactions</span>
+          <span className={w.statValue}>
+            {fmtErgAmount(balances.reservedNanoErgs, 4)} <small>ERG</small>
           </span>
-        )
-      )}
-      {!auto && unchecked.length > 0 && (
-        <span className={s.nftActions}>
-          {named.length > 0 && (
-            <button
-              className={s.ghostBtn}
-              type="button"
-              onClick={() => setSelected(new Set([...selected, ...named.map((t) => t.tokenId)]))}
-            >
-              Select provision candidates ({fmtInt(named.length)})
-            </button>
-          )}
-          {selected.size > 0 && (
-            <button className={s.ghostBtn} type="button" onClick={() => setSelected(new Set())}>
-              Clear
-            </button>
-          )}
-          <button className={s.primaryBtn} type="button" onClick={checkSelected} disabled={selected.size === 0}>
-            Check selected ({fmtInt(selected.size)})
-          </button>
-        </span>
-      )}
-    </div>
-  );
-}
-
-function TokensCard({ tokens, apiKey }) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [autoChoice, setAutoChoice] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
-
-  const metadata = useMemo(() => Object.fromEntries(tokens.map((t) => [t.tokenId, t])), [tokens]);
-  const candidates = useMemo(() => tokens.filter(isNftCandidate), [tokens]);
-  const auto = autoChoice ?? tokens.length <= AUTO_CHECK_MAX_TOKENS;
-  const nft = useNftChecks(candidates, auto);
-  const zcChecks = useZcChecks(tokens, auto, apiKey);
-  const unchecked = candidates.filter((t) => !nft.checks[t.tokenId] && !nft.pending.has(t.tokenId));
-  const selectable = auto ? null : new Set(unchecked.map((t) => t.tokenId));
-
-  const toggle = (id) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-
-  const verifiedCount = tokens.filter((t) => t.verified).length;
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return tokens
-      .filter(FILTERS[filter] ?? FILTERS.all)
-      .filter((t) => !q || [tokenLabel(t, nft.checks[t.tokenId]), t.name, t.ticker, t.tokenId].some((v) => v && v.toLowerCase().includes(q)))
-      .sort(
-        (a, b) =>
-          Number(b.verified) - Number(a.verified) ||
-          tokenLabel(a, nft.checks[a.tokenId]).localeCompare(tokenLabel(b, nft.checks[b.tokenId]), undefined, { sensitivity: 'base' }),
-      );
-  }, [tokens, query, filter, nft.checks]);
-  const paged = usePaged(rows);
-
-  return (
-    <div className={`${m.card} ${s.tokensCard}`}>
-      <div className={s.cardHead}>
-        <h3 className={m.cardTitle}>Tokens</h3>
-        <div className={s.toolbar}>
-          <FilterChips
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { id: 'all', label: 'All', count: tokens.length },
-              { id: 'verified', label: 'Verified', count: verifiedCount },
-              { id: 'unverified', label: 'Unverified', count: tokens.length - verifiedCount },
-              ...(candidates.length ? [{ id: 'nft', label: 'NFTs', count: candidates.length }] : []),
-            ]}
-          />
-          <input
-            className={s.search}
-            value={query}
-            placeholder="Search name, ticker or id"
-            onChange={(e) => setQuery(e.target.value)}
-            spellCheck={false}
-            aria-label="Search tokens"
-          />
+          <span className={w.statSub}>{plural(balances.reservedBoxes ?? 0, 'box', 'boxes')} in flight or kept for your blocks</span>
+        </div>
+        <div>
+          <span className={w.statLabel}>Tokens</span>
+          <span className={w.statValue}>{fmtInt(tokens.length)}</span>
+          <span className={w.statSub}>{fmtInt(verifiedCount)} verified</span>
+        </div>
+        <div>
+          <span className={w.statLabel}>Arb stake</span>
+          <span className={w.statValue}>
+            {arb ? fmtErg(arb.nanoErgs) : '—'} <small>ERG</small>
+          </span>
+          <span className={w.statSub}>At the arb address, not in Spendable</span>
         </div>
       </div>
-
-      {candidates.length > 0 && (
-        <NftBar
-          auto={auto}
-          onAuto={setAutoChoice}
-          nft={nft}
-          unchecked={unchecked}
-          selected={selected}
-          setSelected={setSelected}
-        />
-      )}
-
-      {tokens.length === 0 ? (
-        <div className={s.empty}>This wallet holds no tokens.</div>
-      ) : rows.length === 0 ? (
-        <div className={s.empty}>No token matches.</div>
-      ) : (
-        <div className={s.table} role="table" aria-label="Tokens">
-          <div className={`${s.tRow} ${s.tHead} ${s.tokenRow}`} role="row">
-            <span role="columnheader">Token</span>
-            <span role="columnheader">List</span>
-            <span role="columnheader" className={s.right}>
-              Balance
-            </span>
-            <span role="columnheader">Token id</span>
-          </div>
-          {paged.rows.map((t) => {
-            const check = nft.checks[t.tokenId];
-            const zc = zcChecks[t.tokenId];
-            const status = statusOf(t, check, nft.pending.has(t.tokenId), zc);
-            const pool = check?.provisionNft ? check.pool : null;
-            const label = tokenLabel(t, check);
-            return (
-              <div key={t.tokenId} className={`${s.tRow} ${s.tokenRow}`} role="row">
-                <span className={s.tokenCol}>
-                  {selectable?.has(t.tokenId) && (
-                    <input
-                      type="checkbox"
-                      className={s.rowCheck}
-                      checked={selected.has(t.tokenId)}
-                      onChange={() => toggle(t.tokenId)}
-                      aria-label={`Select ${label} to check as a provision NFT`}
-                    />
-                  )}
-                  <AssetHover className={s.tokenCell} details={<TokenHover t={t} check={check} zc={zc} status={status} candidate={isNftCandidate(t)} metadata={metadata} assetChecks={nft.checks} />}>
-                    <AssetLink tokenId={t.tokenId} check={check} zc={zc}>
-                    {pool ? (
-                      <PairIcons x={pool.tokenX} y={pool.tokenY} size={20} />
-                    ) : check?.bond?.verified ? (
-                      <BondIcon bond={check.bond.bond} state={bondState(check.bond)} size={30} />
-                    ) : (
-                      <TokenIcon tokenId={t.tokenId} label={t.ticker ?? t.name} size={26} />
-                    )}
-                    <span className={s.tokenText}>
-                      <span className={t.verified || pool || status === 'bond' || ZC_SUB[status] ? s.tokenName : s.tokenNameUnverified}>{label}</span>
-                      {t.verified && t.name && t.name !== t.ticker && <span className={s.tokenSub}>{t.name}</span>}
-                      {pool ? (
-                        <span className={s.tokenSubLink}>
-                          {pairLabel(pool)} provision
-                        </span>
-                      ) : ZC_SUB[status] ? (
-                        <span className={s.tokenSubLink}>{ZC_SUB[status]}</span>
-                      ) : status === 'bond' ? (
-                        <span className={s.tokenSubLink}>{check.bond.bond ? 'Fixed-term loan' : 'Settled bond'}</span>
-                      ) : status === 'fakeNft' ? (
-                        <span className={s.tokenSubWarn}>owns no provision</span>
-                      ) : status === 'fakeZc' ? (
-                        <span className={s.tokenSubWarn}>not minted by a ZC contract</span>
-                      ) : (
-                        !t.verified &&
-                        t.name && (
-                          <span className={s.tokenSub} title="Chosen by whoever minted the token">
-                            name set by its minter
-                          </span>
-                        )
-                      )}
-                    </span>
-                    </AssetLink>
-                  </AssetHover>
-                </span>
-                <span>
-                  <TrustBadge status={status} bondState={check?.bond ? bondState(check.bond) : undefined} />
-                </span>
-                <span className={s.right}>
-                  <Balance t={t} />
-                </span>
-                <span className={s.idCell}>
-                  <span className={s.mono} title={t.tokenId}>
-                    {shortId(t.tokenId, 6, 6)}
-                  </span>
-                  <CopyButton text={t.tokenId} title="Copy token id" />
-                </span>
-              </div>
-            );
-          })}
+      <div className={w.addr}>
+        <div className={w.addrHead}>
+          <span>Primary address</span>
+          <CopyButton text={balances.primaryAddress} title="Copy address" />
         </div>
-      )}
-
-      {rows.length > 0 && (
-        <div className={s.tableFoot}>
-          <span className={m.label}>
-            {fmtInt(paged.first + 1)}–{fmtInt(paged.first + paged.rows.length)} of {fmtInt(rows.length)}
-          </span>
-          <Pager page={paged.page} pages={paged.pages} onPage={paged.setPage} />
-          <span className={s.pageSize}>
-            <PageSize value={paged.size} onChange={paged.setSize} />
-          </span>
-        </div>
-      )}
-    </div>
+        <span className={w.addrText}>{balances.primaryAddress}</span>
+        <span className={w.addrNote}>Change and swept rewards land here.</span>
+      </div>
+    </section>
   );
 }
 
-function RewardsCard({ rewards, error, onClaimed }) {
+function RewardsPanel({ rewards, error, onClaimed }) {
   const [confirming, setConfirming] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [result, setResult] = useState(null);
@@ -458,99 +349,111 @@ function RewardsCard({ rewards, error, onClaimed }) {
 
   const unlocked = rewards ? big(rewards.unlockedNanoErgs) : 0n;
   const locked = rewards ? rewards.boxes - rewards.unlockedBoxes : 0;
+  const uncertain = result?.claims?.some((c) => c.outcome === 'uncertain');
 
   return (
-    <div className={m.card}>
-      <div className={s.cardHead}>
-        <h3 className={m.cardTitle}>Lending rewards</h3>
-        {rewards && unlocked > 0n && !confirming && (
-          <button className={s.primaryBtn} type="button" onClick={() => setConfirming(true)} disabled={claiming}>
-            Claim
-          </button>
+    <section className={w.panel} aria-label="Lending rewards">
+      <div className={w.panelHead}>
+        <h3>Lending rewards</h3>
+        {rewards && rewards.boxes > 0 && (
+          <Tag tone={unlocked > 0n ? 'good' : 'plain'}>
+            {fmtInt(rewards.unlockedBoxes)} of {fmtInt(rewards.boxes)} unlocked
+          </Tag>
         )}
       </div>
-      {error ? (
-        <Alert kind="error" title="Could not read rewards">
-          {error}
-        </Alert>
-      ) : !rewards ? (
-        <div className={s.empty}>
-          <Spinner /> Reading…
-        </div>
-      ) : rewards.boxes === 0 ? (
-        <div className={s.empty}>No coinbase rewards held.</div>
-      ) : (
-        <div className={s.pairs}>
-          <div>
-            <div className={m.label}>Claimable now</div>
-            <div className={s.pairValue}>
-              {fmtErg(rewards.unlockedNanoErgs)} <span className={s.unit}>ERG</span>
-            </div>
-            <div className={s.kpiSub}>
-              {fmtInt(rewards.unlockedBoxes)} box{rewards.unlockedBoxes === 1 ? '' : 'es'}
-            </div>
-          </div>
-          <div>
-            <div className={m.label}>Still locked</div>
-            <div className={s.pairValue}>
-              {fmtErg(big(rewards.totalNanoErgs) - unlocked)} <span className={s.unit}>ERG</span>
-            </div>
-            <div className={s.kpiSub}>
-              {locked > 0
-                ? `${fmtInt(locked)} box${locked === 1 ? '' : 'es'}, next in ${fmtInt(rewards.blocksUntilFirstUnlock ?? 0)} blocks`
-                : 'none'}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {confirming && (
-        <div className={s.confirm}>
-          <span>
-            Sweep {fmtErg(rewards.unlockedNanoErgs)} ERG in {fmtInt(rewards.unlockedBoxes)} reward box
-            {rewards.unlockedBoxes === 1 ? '' : 'es'} to your primary address.
+      <div className={w.panelBody}>
+        {error ? (
+          <Callout tone="bad" icon="alert">
+            <strong>Could not read rewards.</strong> {error}
+          </Callout>
+        ) : !rewards ? (
+          <span className={w.nftNote}>
+            <i className={w.spin} /> Reading…
           </span>
-          <span className={s.confirmBtns}>
-            <button className={s.ghostBtn} type="button" onClick={() => setConfirming(false)}>
-              Keep
-            </button>
-            <button className={s.primaryBtn} type="button" onClick={claim} disabled={claiming}>
-              {claiming ? 'Claiming…' : 'Claim'}
-            </button>
-          </span>
-        </div>
-      )}
-      {claimError && (
-        <Alert kind="error" title="Claim failed">
-          {claimError}
-        </Alert>
-      )}
-      {result && (
-        <TxResult
-          title="Rewards claimed"
-          outcome={result.claims?.some((c) => c.outcome === 'uncertain') ? 'uncertain' : 'accepted'}
-          rows={[['Claimed', `${fmtErg(result.claimedNanoErgs)} ERG`]]}
-        >
-          {(result.claims ?? []).map((c) => (
-            <div key={c.txId} className={s.claimLine}>
-              <span className={s.mono}>{shortId(c.txId, 10, 8)}</span>
-              <span>
-                {fmtErg(c.nanoErgs)} ERG · {fmtInt(c.boxes)} box{c.boxes === 1 ? '' : 'es'} · {c.outcome}
+        ) : rewards.boxes === 0 ? (
+          <p className={w.arbNote}>No coinbase rewards held. Rewards from blocks your lent collateral finds land here.</p>
+        ) : (
+          <div className={w.pairs}>
+            <div>
+              <span className={w.statLabel}>Claimable now</span>
+              <span className={`${w.pairValue} ${unlocked > 0n ? w.pairGood : ''}`}>
+                {fmtErg(rewards.unlockedNanoErgs)} <small>ERG</small>
+              </span>
+              <span className={w.statSub}>{plural(rewards.unlockedBoxes, 'box', 'boxes')}</span>
+            </div>
+            <div>
+              <span className={w.statLabel}>Still locked</span>
+              <span className={w.pairValue}>
+                {fmtErg(big(rewards.totalNanoErgs) - unlocked)} <small>ERG</small>
+              </span>
+              <span className={w.statSub}>
+                {locked > 0
+                  ? `${plural(locked, 'box', 'boxes')}, next in ${fmtInt(rewards.blocksUntilFirstUnlock ?? 0)} blocks`
+                  : 'None'}
               </span>
             </div>
-          ))}
-        </TxResult>
-      )}
-    </div>
+          </div>
+        )}
+
+        {claimError && (
+          <Callout tone="bad" icon="alert">
+            <strong>Claim failed.</strong> {claimError}
+          </Callout>
+        )}
+        {result && (
+          <Callout tone={uncertain ? 'warn' : 'good'} icon={uncertain ? 'alert' : 'check'}>
+            <strong>{uncertain ? 'Claim sent, not yet confirmed.' : 'Rewards claimed.'}</strong>{' '}
+            {fmtErg(result.claimedNanoErgs)} ERG to your primary address.
+            {(result.claims ?? []).map((c) => (
+              <span key={c.txId} className={w.txLine}>
+                <code>{shortId(c.txId, 10, 8)}</code>
+                <span>
+                  {fmtErg(c.nanoErgs)} ERG · {plural(c.boxes, 'box', 'boxes')} · {c.outcome}
+                </span>
+              </span>
+            ))}
+          </Callout>
+        )}
+
+        {rewards && confirming ? (
+          <div className={w.confirm}>
+            <span>
+              Sweep {fmtErg(rewards.unlockedNanoErgs)} ERG in {plural(rewards.unlockedBoxes, 'reward box', 'reward boxes')} to
+              your primary address.
+            </span>
+            <span className={w.confirmBtns}>
+              <button type="button" className={d.ghostBtn} onClick={() => setConfirming(false)}>
+                Keep
+              </button>
+              <button type="button" className={`${d.cta} ${d.ctaCompact}`} onClick={claim} disabled={claiming}>
+                <span>{claiming ? 'Claiming…' : 'Claim'}</span>
+              </button>
+            </span>
+          </div>
+        ) : (
+          rewards &&
+          rewards.boxes > 0 && (
+            <button
+              type="button"
+              className={`${d.cta} ${w.claimBtn}`}
+              disabled={unlocked <= 0n || claiming}
+              onClick={() => setConfirming(true)}
+            >
+              <span>{unlocked > 0n ? `Claim ${fmtErg(rewards.unlockedNanoErgs)} ERG` : 'Nothing to claim yet'}</span>
+            </button>
+          )
+        )}
+      </div>
+    </section>
   );
 }
 
-/** Where the arb stake stands, in the order that decides what the card says. */
+/** Where the arb stake stands, in the order that decides what the panel says. */
 function arbState(arb) {
-  if (arb.paused) return { id: 'paused', label: 'Paused', tone: s.trustUnverified };
-  if (!arb.enabled) return { id: 'off', label: 'Arb off', tone: s.trustUnverified };
-  if (big(arb.nanoErgs) === 0n) return { id: 'empty', label: 'Not funded', tone: s.trustUnsafe };
-  return { id: 'active', label: 'Active', tone: s.trustVerified };
+  if (arb.paused) return { id: 'paused', label: 'Paused', tone: 'warn' };
+  if (!arb.enabled) return { id: 'off', label: 'Arb off', tone: 'plain' };
+  if (big(arb.nanoErgs) === 0n) return { id: 'empty', label: 'Not funded', tone: 'bad' };
+  return { id: 'active', label: 'Active', tone: 'good' };
 }
 
 const ARB_NOTES = {
@@ -561,40 +464,24 @@ const ARB_NOTES = {
 };
 
 /** The arb address, the ERG kept there for arbitrage, and the reclaim that sends it back to the wallet. */
-function ArbStakeCard({ arb, error, onReclaimed }) {
+function ArbPanel({ arb, error, onChanged }) {
   const [confirming, setConfirming] = useState(false);
-  const [reclaiming, setReclaiming] = useState(false);
+  const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
-  const [reclaimError, setReclaimError] = useState(null);
-  const [resuming, setResuming] = useState(false);
-  const [resumeError, setResumeError] = useState(null);
+  const [failure, setFailure] = useState(null);
 
-  // Arb and auto-reserve run again; the card reads the stake afresh
-  const resume = async () => {
-    setResuming(true);
-    setResumeError(null);
-    try {
-      await api.resumeArbStake();
-      setResult(null);
-      onReclaimed();
-    } catch (e) {
-      setResumeError(e.message);
-    } finally {
-      setResuming(false);
-    }
-  };
-
-  const reclaim = async () => {
-    setReclaiming(true);
-    setReclaimError(null);
+  const run = async (kind) => {
+    setBusy(kind);
+    setFailure(null);
     setResult(null);
     try {
-      setResult(await api.reclaimArbStake());
-      onReclaimed();
+      if (kind === 'reclaim') setResult(await api.reclaimArbStake());
+      else await api.resumeArbStake();
+      onChanged();
     } catch (e) {
-      setReclaimError(e.message);
+      setFailure({ kind, msg: e.message });
     } finally {
-      setReclaiming(false);
+      setBusy(null);
       setConfirming(false);
     }
   };
@@ -603,103 +490,454 @@ function ArbStakeCard({ arb, error, onReclaimed }) {
   const held = arb ? big(arb.nanoErgs) : 0n;
 
   return (
-    <div className={`${m.card} ${s.arbCard}`}>
-      <div className={s.cardHead}>
-        <h3 className={m.cardTitle}>Arb stake</h3>
-        <span className={s.arbHeadSide}>
-          {state && <span className={`${s.trust} ${state.tone}`}>{state.label}</span>}
+    <section className={w.panel} aria-label="Arb stake">
+      <div className={w.panelHead}>
+        <h3>Arb stake</h3>
+        <span className={w.headSide}>
+          {state && <Tag tone={state.tone}>{state.label}</Tag>}
           {arb && arb.paused && arb.enabled && (
-            <button className={s.ghostBtn} type="button" onClick={resume} disabled={resuming}>
-              {resuming ? 'Resuming…' : 'Resume'}
+            <button type="button" className={d.ghostSm} onClick={() => run('resume')} disabled={!!busy}>
+              {busy === 'resume' ? 'Resuming…' : 'Resume'}
             </button>
           )}
           {arb && held > 0n && !confirming && (
-            <button className={s.ghostBtn} type="button" onClick={() => setConfirming(true)} disabled={reclaiming}>
+            <button type="button" className={d.ghostSm} onClick={() => setConfirming(true)} disabled={!!busy}>
               Reclaim
             </button>
           )}
         </span>
       </div>
-      {error ? (
-        <Alert kind="error" title="Could not read the arb address">
-          {error}
-        </Alert>
-      ) : !arb ? (
-        <div className={s.empty}>
-          <Spinner /> Reading…
-        </div>
-      ) : (
-        <div className={s.arbBody}>
-          <div>
-            <div className={m.label}>
-              Arb address <CopyButton text={arb.address} title="Copy arb address" />
+      <div className={w.panelBody}>
+        {error ? (
+          <Callout tone="bad" icon="alert">
+            <strong>Could not read the arb address.</strong> {error}
+          </Callout>
+        ) : !arb ? (
+          <span className={w.nftNote}>
+            <i className={w.spin} /> Reading…
+          </span>
+        ) : (
+          <div className={w.arbBody}>
+            <div className={w.addr} style={{ paddingTop: 0, borderTop: 0 }}>
+              <div className={w.addrHead}>
+                <span>Arb address</span>
+                <CopyButton text={arb.address} title="Copy arb address" />
+              </div>
+              <span className={w.addrText}>{arb.address}</span>
+              <span className={w.arbNote}>{ARB_NOTES[state.id]}</span>
             </div>
-            <div className={s.address}>{arb.address}</div>
-            <p className={m.cardNote}>{ARB_NOTES[state.id]} Not counted in Spendable.</p>
+            <div className={w.pairs}>
+              <div>
+                <span className={w.statLabel}>Held here</span>
+                <span className={w.pairValue}>
+                  {fmtErg(arb.nanoErgs)} <small>ERG</small>
+                </span>
+                <span className={w.statSub}>{plural(arb.boxes, 'box', 'boxes')}</span>
+              </div>
+              <div>
+                <span className={w.statLabel}>In use</span>
+                <span className={w.pairValue}>
+                  {fmtErg(arb.stakeNanoErgs)} <small>ERG</small>
+                </span>
+                <span className={w.statSub}>
+                  {arb.enabled && !arb.paused ? `Up to ${fmtErg(arb.targetNanoErgs)} ERG a cycle` : 'None'}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className={s.pairs}>
-            <div>
-              <div className={m.label}>Held here</div>
-              <div className={s.pairValue}>
-                {fmtErg(arb.nanoErgs)} <span className={s.unit}>ERG</span>
-              </div>
-              <div className={s.kpiSub}>
-                {fmtInt(arb.boxes)} box{arb.boxes === 1 ? '' : 'es'}
-              </div>
-            </div>
-            <div>
-              <div className={m.label}>In use</div>
-              <div className={s.pairValue}>
-                {fmtErg(arb.stakeNanoErgs)} <span className={s.unit}>ERG</span>
-              </div>
-              <div className={s.kpiSub}>
-                {arb.enabled && !arb.paused ? `up to ${fmtErg(arb.targetNanoErgs)} ERG a cycle` : 'none'}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
 
-      {confirming && (
-        <div className={s.confirm}>
-          <span>
-            Send {fmtErg(arb.nanoErgs)} ERG in {fmtInt(arb.boxes)} box{arb.boxes === 1 ? '' : 'es'} back to your
-            primary address. Arbitrage stops until you resume it or the client restarts.
-          </span>
-          <span className={s.confirmBtns}>
-            <button className={s.ghostBtn} type="button" onClick={() => setConfirming(false)}>
-              Keep
+        {confirming && arb && (
+          <div className={w.confirm}>
+            <span>
+              Send {fmtErg(arb.nanoErgs)} ERG in {plural(arb.boxes, 'box', 'boxes')} back to your primary address.
+              Arbitrage stops until you resume it or the client restarts.
+            </span>
+            <span className={w.confirmBtns}>
+              <button type="button" className={d.ghostBtn} onClick={() => setConfirming(false)}>
+                Keep
+              </button>
+              <button type="button" className={`${d.cta} ${d.ctaCompact}`} onClick={() => run('reclaim')} disabled={!!busy}>
+                <span>{busy === 'reclaim' ? 'Reclaiming…' : 'Reclaim'}</span>
+              </button>
+            </span>
+          </div>
+        )}
+        {failure && (
+          <Callout tone="bad" icon="alert">
+            <strong>{failure.kind === 'reclaim' ? 'Reclaim failed.' : 'Not resumed.'}</strong> {failure.msg}
+          </Callout>
+        )}
+        {result && (
+          <Callout tone={result.outcome === 'accepted' ? 'good' : 'warn'} icon={result.outcome === 'accepted' ? 'check' : 'alert'}>
+            <strong>{result.outcome === 'accepted' ? 'Arb stake reclaimed.' : `Reclaim ${result.outcome}.`}</strong>{' '}
+            {fmtErg(result.nanoErgs)} ERG returned, less the 0.001 ERG fee.
+            {result.remainingBoxes > 0 && ` ${plural(result.remainingBoxes, 'box', 'boxes')} left at the address: reclaim again.`}
+            {result.txId && (
+              <span className={w.txLine}>
+                <code>{shortId(result.txId, 10, 8)}</code>
+              </span>
+            )}
+          </Callout>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const FILTERS = {
+  all: () => true,
+  verified: (t) => t.verified,
+  unverified: (t) => !t.verified,
+  nft: isNftCandidate,
+};
+
+/**
+ * The provision NFT controls: the automatic check, what is in flight or failed, and with the automatic check off,
+ * selecting single-unit tokens and checking them in one request per 100.
+ */
+function NftBar({ auto, onAuto, nft, unchecked, selected, setSelected }) {
+  const named = unchecked.filter(ldNamed);
+  const checkSelected = () => {
+    nft.check([...selected]);
+    setSelected(new Set());
+  };
+  return (
+    <div className={w.nftBar}>
+      <label className={w.nftSwitch}>
+        <input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} />
+        <i aria-hidden="true" />
+        Check provision NFTs automatically
+      </label>
+      {nft.pending.size > 0 ? (
+        <span className={w.nftNote}>
+          <i className={w.spin} /> Checking {plural(nft.pending.size, 'token')}…
+        </span>
+      ) : nft.error ? (
+        <span className={w.nftNote}>
+          <span className={d.bad}>Check failed: {nft.error}</span>
+          <button type="button" className={d.ghostSm} onClick={nft.retry}>
+            Retry
+          </button>
+        </span>
+      ) : (
+        !auto &&
+        unchecked.length > 0 && <span className={w.nftNote}>{plural(unchecked.length, 'single-unit token')} not checked</span>
+      )}
+      {!auto && unchecked.length > 0 && (
+        <span className={w.nftActions}>
+          {named.length > 0 && (
+            <button
+              type="button"
+              className={d.ghostSm}
+              onClick={() => setSelected(new Set([...selected, ...named.map((t) => t.tokenId)]))}
+            >
+              Select provision candidates ({fmtInt(named.length)})
             </button>
-            <button className={s.primaryBtn} type="button" onClick={reclaim} disabled={reclaiming}>
-              {reclaiming ? 'Reclaiming…' : 'Reclaim'}
+          )}
+          {selected.size > 0 && (
+            <button type="button" className={d.ghostSm} onClick={() => setSelected(new Set())}>
+              Clear
             </button>
-          </span>
-        </div>
-      )}
-      {reclaimError && (
-        <Alert kind="error" title="Reclaim failed">
-          {reclaimError}
-        </Alert>
-      )}
-      {resumeError && (
-        <Alert kind="error" title="Not resumed">
-          {resumeError}
-        </Alert>
-      )}
-      {result && (
-        <TxResult
-          title="Arb stake reclaimed"
-          outcome={result.outcome}
-          txId={result.txId}
-          rows={[
-            ['Returned', `${fmtErg(result.nanoErgs)} ERG, less the 0.001 ERG fee`],
-            ...(result.remainingBoxes > 0 ? [['Left at the address', `${fmtInt(result.remainingBoxes)} boxes: reclaim again`]] : []),
-          ]}
-        />
+          )}
+          <button type="button" className={d.ghostSm} onClick={checkSelected} disabled={selected.size === 0}>
+            Check selected ({fmtInt(selected.size)})
+          </button>
+        </span>
       )}
     </div>
   );
 }
+
+function TokensSection({ tokens, apiKey }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [autoChoice, setAutoChoice] = useState(null);
+  const [selected, setSelected] = useState(() => new Set());
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState(PAGE_SIZES[0]);
+
+  const metadata = useMemo(() => Object.fromEntries(tokens.map((t) => [t.tokenId, t])), [tokens]);
+  const candidates = useMemo(() => tokens.filter(isNftCandidate), [tokens]);
+  const auto = autoChoice ?? tokens.length <= AUTO_CHECK_MAX_TOKENS;
+  const nft = useNftChecks(candidates, auto);
+  const zc = useZcChecks(tokens, auto, apiKey);
+  const zcChecks = zc.tokens;
+  const v2 = useV2Holdings(tokens, apiKey);
+  const meta = useTokenMeta(tokens);
+  const wrappedIds = useMemo(
+    () => [...new Set(tokens.map((t) => zcChecks[t.tokenId]).filter((z) => z?.verified && z.kind === 'wrapReceipt' && z.wrap?.token).map((z) => z.wrap.token))],
+    [tokens, zcChecks],
+  );
+  const wrapped = useWrappedLookups(wrappedIds, nft.check);
+
+  /* What each special asset is, in SigmaFi's terms: provision NFTs (first generation and V2), CL positions, ZC
+   * bonds, shares and wrap receipts. Plain tokens get none. */
+  const assets = useMemo(() => {
+    const tok = (id, m) => (!id || id === 'ERG' ? { tokenId: 'ERG', ticker: 'ERG', decimals: 9 }
+      : { tokenId: id, ticker: m?.ticker ?? meta[id]?.ticker ?? meta[id]?.name ?? shortId(id, 4, 2), decimals: m?.decimals ?? meta[id]?.decimals ?? 0 });
+    const position = (id, name) => {
+      const c = nft.checks[id];
+      if (c?.provisionNft) return v1Provision(id, c);
+      if (v2.provisions[id]) return v2Provision(id, v2.provisions[id], tok);
+      if (v2.positions[id]) return clPosition(id, v2.positions[id], tok, name);
+      const found = wrapped[id];
+      if (found?.kind === 'provision' && found.provision) return v2Provision(id, found.provision, tok);
+      if (found?.kind === 'cl-position' && found.position) return clPosition(id, found.position, tok);
+      return null;
+    };
+    const out = {};
+    for (const t of tokens) {
+      if (t.verified) continue;
+      const z = zcChecks[t.tokenId];
+      const a = position(t.tokenId, t.name) ??
+        (z?.verified && z.kind === 'wrapReceipt' ? wrapReceipt(t.tokenId, t, z, z.wrap?.token ? position(z.wrap.token) : null)
+          : z?.verified && (z.kind === 'bondUnit' || z.kind === 'shares')
+            ? zcBond(t.tokenId, t, z, z.kind === 'shares' ? zcChecks[z.shares?.bondId]?.bond : z.bond, zc.height)
+            : null);
+      if (a) out[t.tokenId] = a;
+    }
+    return out;
+  }, [tokens, nft.checks, v2, wrapped, zcChecks, zc.height, meta]);
+  const titleOf = (t) => assets[t.tokenId]?.title ?? tokenLabel(t, nft.checks[t.tokenId]);
+  const unchecked = candidates.filter((t) => !nft.checks[t.tokenId] && !nft.pending.has(t.tokenId));
+  const selectable = auto ? null : new Set(unchecked.map((t) => t.tokenId));
+
+  const toggle = (id) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  const verifiedCount = tokens.filter((t) => t.verified).length;
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return tokens
+      .filter(FILTERS[filter] ?? FILTERS.all)
+      .filter((t) => !q || [titleOf(t), assets[t.tokenId]?.pair, t.name, t.ticker, t.tokenId].some((v) => v && v.toLowerCase().includes(q)))
+      .sort(
+        (a, b) =>
+          Number(b.verified) - Number(a.verified) ||
+          titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base' }),
+      );
+  }, [tokens, query, filter, nft.checks, assets]);
+
+  useEffect(() => setPage(0), [query, filter]);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const at = Math.min(page, pages - 1);
+  const shown = rows.slice(at * size, (at + 1) * size);
+
+  const count = (label, n) => (
+    <>
+      {label}
+      <span className={w.chipCount}>{fmtInt(n)}</span>
+    </>
+  );
+
+  return (
+    <>
+      <div className={w.secHead}>
+        <h2>Tokens</h2>
+        <div className={w.secTools}>
+          <Seg
+            label="Filter tokens"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              ['all', count('All', tokens.length)],
+              ['verified', count('Verified', verifiedCount)],
+              ['unverified', count('Unverified', tokens.length - verifiedCount)],
+              ...(candidates.length ? [['nft', count('NFTs', candidates.length)]] : []),
+            ]}
+          />
+          <label className={`${d.search} ${d.searchSm}`}>
+            <Icon name="search" size={14} />
+            <input
+              value={query}
+              placeholder="Search name, ticker or id"
+              onChange={(e) => setQuery(e.target.value)}
+              spellCheck={false}
+              aria-label="Search tokens"
+            />
+          </label>
+        </div>
+      </div>
+
+      <section className={d.tablePanel} aria-label="Tokens">
+        {candidates.length > 0 && (
+          <NftBar auto={auto} onAuto={setAutoChoice} nft={nft} unchecked={unchecked} selected={selected} setSelected={setSelected} />
+        )}
+        <div className={d.tableWrap}>
+          <table className={`${d.table} ${w.tokenTable}`}>
+            <thead>
+              <tr>
+                <th>Token</th>
+                <th>Status</th>
+                <th className={d.numCol}>Balance</th>
+                <th className={d.numCol}>Token ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((t, i) => {
+                const check = nft.checks[t.tokenId];
+                const zc = zcChecks[t.tokenId];
+                const asset = assets[t.tokenId];
+                const status = statusOf(t, check, nft.pending.has(t.tokenId), zc, asset);
+                const label = asset?.title ?? tokenLabel(t, check);
+                const named = t.verified || asset || status === 'bond';
+                return (
+                  <tr key={t.tokenId} style={{ '--i': Math.min(i, 12) }}>
+                    <td>
+                      <span className={w.tokenCol}>
+                        {selectable?.has(t.tokenId) && (
+                          <input
+                            type="checkbox"
+                            className={w.rowCheck}
+                            checked={selected.has(t.tokenId)}
+                            onChange={() => toggle(t.tokenId)}
+                            aria-label={`Select ${label} to check as a provision NFT`}
+                          />
+                        )}
+                        <AssetHover
+                          className={w.tokenCell}
+                          details={
+                            asset ? (
+                              <AssetCard a={asset} tokenName={(id) => meta[id]?.ticker ?? meta[id]?.name} />
+                            ) : (
+                              <TokenHover t={t} check={check} zc={zc} status={status} candidate={isNftCandidate(t)} metadata={metadata} assetChecks={nft.checks} tag={<TrustTag status={status} hint={false} />} />
+                            )
+                          }
+                        >
+                          <AssetLink tokenId={t.tokenId} check={check} zc={zc} to={asset ? assetHref(asset) : undefined}>
+                            {asset ? (
+                              <AssetMark a={asset} size={28} />
+                            ) : check?.bond?.verified ? (
+                              <BondIcon bond={check.bond.bond} state={bondState(check.bond)} size={30} />
+                            ) : (
+                              <TokenIcon tokenId={t.tokenId} label={t.ticker ?? t.name} size={28} />
+                            )}
+                            <span className={w.tokenText}>
+                              <span className={named ? w.tokenName : w.tokenNameUnverified}>{label}</span>
+                              {asset ? (
+                                <span className={w.tokenSubLink}>{asset.rowSub}</span>
+                              ) : status === 'bond' ? (
+                                <span className={w.tokenSubLink}>{check.bond.bond ? 'Fixed-term loan' : 'Settled bond'}</span>
+                              ) : status === 'fakeNft' ? (
+                                <span className={w.tokenSubWarn}>Owns no provision</span>
+                              ) : status === 'fakeZc' ? (
+                                <span className={w.tokenSubWarn}>Not minted by a ZC contract</span>
+                              ) : t.verified ? (
+                                t.name && t.name !== t.ticker && <span className={w.tokenSub}>{t.name}</span>
+                              ) : (
+                                t.name && (
+                                  <span className={w.tokenSub}>
+                                    Name set by its minter
+                                  </span>
+                                )
+                              )}
+                            </span>
+                          </AssetLink>
+                        </AssetHover>
+                      </span>
+                    </td>
+                    <td>
+                      <TrustTag status={status} />
+                    </td>
+                    <td className={`${d.numCol} ${w.balanceCell}`}>
+                      <Balance t={t} />
+                    </td>
+                    <td className={d.numCol}>
+                      <span className={w.idCell}>
+                        <Hint text={t.tokenId} mono>
+                          <span className={w.idTag}>{t.tokenId.slice(0, 6)}</span>
+                        </Hint>
+                        <CopyButton text={t.tokenId} title="Copy token ID" />
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!shown.length && (
+                <tr>
+                  <td colSpan={4} className={d.tableEmpty}>
+                    {tokens.length ? 'No token matches.' : 'This wallet holds no tokens.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 0 && (
+          <div className={w.tableFoot}>
+            <span>
+              {fmtInt(at * size + 1)}–{fmtInt(at * size + shown.length)} of {fmtInt(rows.length)}
+            </span>
+            <Pager page={at} pages={pages} onPage={setPage} />
+            <label className={w.pageSize}>
+              Rows
+              <select
+                className={w.select}
+                value={size}
+                onChange={(e) => {
+                  setSize(Number(e.target.value));
+                  setPage(0);
+                }}
+                aria-label="Rows per page"
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+/** Asks for the API key in place: the page shows nothing without it. */
+function KeyGate({ onUnlock }) {
+  const [key, setKey] = useState('');
+  return (
+    <form
+      className={`${d.card} ${w.gate}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (key.trim()) onUnlock(key.trim());
+      }}
+    >
+      <span className={d.modalIcon}>
+        <Icon name="lock" size={22} />
+      </span>
+      <h2>Unlock this wallet</h2>
+      <p>
+        Your API key unlocks this wallet's balances, rewards and arb stake. It stays in this page's memory and is asked
+        for again after a refresh, unless you save it under Settings.
+      </p>
+      <div className={w.gateRow}>
+        <input
+          className={d.textIn}
+          type="password"
+          value={key}
+          placeholder="api_key"
+          onChange={(e) => setKey(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="API key"
+        />
+        <button type="submit" className={`${d.cta} ${d.ctaCompact}`} disabled={!key.trim()}>
+          <span>Unlock</span>
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const timeOf = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 /** The wallet page: what this client's wallet holds, with verified tokens marked and icons where they ship. */
 export default function WalletPage() {
@@ -712,8 +950,21 @@ export default function WalletPage() {
   const [arb, setArb] = useState(null);
   const [arbError, setArbError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [readAt, setReadAt] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [autoSecs, setAutoSecs] = useState(0);
+  const root = useRef(null);
+
+  // The sticky bar lands flush under the floating site navbar
+  useEffect(() => {
+    const nav = document.querySelector('.navbar');
+    if (!nav || !root.current) return undefined;
+    const set = () => root.current?.style.setProperty('--dx-top', `${Math.round(nav.getBoundingClientRect().height)}px`);
+    const ro = new ResizeObserver(set);
+    ro.observe(nav);
+    set();
+    return () => ro.disconnect();
+  }, []);
 
   const refresh = useCallback(() => {
     if (!api.hasApiKey()) return;
@@ -740,7 +991,10 @@ export default function WalletPage() {
         },
         (e) => setArbError(e.message),
       ),
-    ]).finally(() => setLoading(false));
+    ]).finally(() => {
+      setLoading(false);
+      setReadAt(Date.now());
+    });
   }, []);
 
   useEffect(() => {
@@ -772,99 +1026,85 @@ export default function WalletPage() {
 
   return (
     <Layout title="Wallet" description="What this Lithos client's wallet holds.">
-      <div className={m.page}>
-        <FlowField
-          height={320}
-          lines={BAND_LINES}
-          cubes={[
-            cubeBetween({ cx: 1080, size: 36, lineA: 46, lineB: 89 }),
-            cubeBetween({ cx: 560, size: 22, lineA: 130, lineB: 169 }),
-          ]}
-        />
-        <div className={m.pageGlow1} aria-hidden="true" />
-        <div className={m.pageGlow2} aria-hidden="true" />
-
-        <div className={m.shell}>
-          <div className={m.header}>
-            <div className="curScrimHost curScrimHostTight">
-              <h1 className={m.title}>
-                Lithos<span className="curFlowWord">Wallet</span>
-              </h1>
-              <p className={m.subtitle}>What this client's wallet holds. Verified tokens are marked; any other
-                token's name was chosen by whoever minted it.</p>
-            </div>
-            <div className={m.headerSide}>
-              <div className={m.headerRow}>
-                {loading && <Spinner />}
-                <button className={m.gearBtn} onClick={() => setShowSettings((v) => !v)} type="button">
-                  <GearIcon />
-                  {showSettings ? 'Close' : 'Settings'}
+      <div className={`${d.app} ${w.page}`} ref={root}>
+        <header className={d.bar}>
+          <div className={`${d.wrap} ${d.barIn}`}>
+            <span className={d.brand}>
+              <span className={w.barMark}>
+                <Icon name="wallet" size={18} />
+              </span>
+              <h1 className={w.barTitle}>Wallet</h1>
+            </span>
+            <div className={d.barRight}>
+              {keyed && (
+                <span className={`${d.chip} ${w.readChip} ${error ? d.chipWarn : ''}`}>
+                  {loading ? (
+                    <>
+                      <i className={w.spin} /> Reading…
+                    </>
+                  ) : error ? (
+                    'Not read'
+                  ) : readAt ? (
+                    <>
+                      <i className={`${d.statusDot} ${d.dotLive}`} /> Read at {timeOf(readAt)}
+                    </>
+                  ) : (
+                    'Not read yet'
+                  )}
+                </span>
+              )}
+              {keyed && (
+                <button type="button" className={d.iconBtn} onClick={refresh} disabled={loading} aria-label="Refresh" title="Refresh">
+                  <Icon name="refresh" size={17} />
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                className={`${d.iconBtn} ${showSettings ? d.iconOn : ''}`}
+                onClick={() => setShowSettings(true)}
+                aria-label="Wallet settings"
+                title="Settings"
+              >
+                <Icon name="gear" size={17} />
+                {autoSecs > 0 && <i className={d.gearDot} />}
+              </button>
             </div>
           </div>
+        </header>
 
-          {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} onSaved={onSaved} />}
-
+        <main className={`${d.wrap} ${d.main}`}>
           {!keyed ? (
-            <KeyGate what="this wallet's balances, rewards and arb stake" onUnlock={unlock} />
+            <KeyGate onUnlock={unlock} />
           ) : (
-            <>
+            <div className={d.pageStack}>
               {error && (
-                <Alert kind="error" title={refused ? 'The client refused this API key' : 'Could not read the wallet'}>
+                <Callout tone="bad" icon="alert">
+                  <strong>{refused ? 'The client refused this API key.' : 'Could not read the wallet.'}</strong>{' '}
                   {refused ? 'Check the key under Settings.' : error.message}
-                </Alert>
+                </Callout>
               )}
 
-              {balances && (
+              {balances ? (
                 <>
-                  <div className={s.kpis}>
-                    <Kpi label="Spendable" icon={<TokenIcon tokenId="ERG" size={22} />} sub="unreserved plain boxes">
-                      {fmtErgAmount(balances.nanoErgs, 4)} <span className={s.unit}>ERG</span>
-                    </Kpi>
-                    <Kpi
-                      label="Held for transactions"
-                      sub={`${fmtInt(balances.reservedBoxes)} box${balances.reservedBoxes === 1 ? '' : 'es'} in flight or kept for your blocks`}
-                    >
-                      {fmtErgAmount(balances.reservedNanoErgs, 4)} <span className={s.unit}>ERG</span>
-                    </Kpi>
-                    <Kpi label="Tokens" sub={`${fmtInt(verifiedCount)} verified`}>
-                      {fmtInt(tokens.length)}
-                    </Kpi>
-                    <Kpi
-                      label="Claimable rewards"
-                      sub={rewards ? `${fmtInt(rewards.unlockedBoxes)} of ${fmtInt(rewards.boxes)} boxes unlocked` : '—'}
-                    >
-                      {rewards ? fmtErgAmount(rewards.unlockedNanoErgs, 4) : '—'} <span className={s.unit}>ERG</span>
-                    </Kpi>
+                  <div className={w.hero}>
+                    <BalanceCard balances={balances} arb={arb} verifiedCount={verifiedCount} />
+                    <RewardsPanel rewards={rewards} error={rewardsError} onClaimed={refresh} />
                   </div>
-
-                  <div className={s.row2}>
-                    <div className={m.card}>
-                      <div className={s.cardHead}>
-                        <h3 className={m.cardTitle}>Primary address</h3>
-                        <CopyButton text={balances.primaryAddress} title="Copy address" />
-                      </div>
-                      <div className={s.address}>{balances.primaryAddress}</div>
-                      <p className={m.cardNote}>Change and swept rewards land here.</p>
-                    </div>
-                    <RewardsCard rewards={rewards} error={rewardsError} onClaimed={refresh} />
-                  </div>
-
-                  <ArbStakeCard arb={arb} error={arbError} onReclaimed={refresh} />
-
-                  <TokensCard tokens={tokens} apiKey={apiKey} />
+                  <ArbPanel arb={arb} error={arbError} onChanged={refresh} />
+                  <TokensSection tokens={tokens} apiKey={apiKey} />
                 </>
+              ) : (
+                !error && (
+                  <div className={w.loading}>
+                    <i className={w.spin} /> Reading the wallet…
+                  </div>
+                )
               )}
-
-              {!balances && !error && (
-                <div className={s.empty}>
-                  <Spinner /> Reading the wallet…
-                </div>
-              )}
-            </>
+            </div>
           )}
-        </div>
+        </main>
+
+        {showSettings && <WalletSettingsModal onClose={() => setShowSettings(false)} onSaved={onSaved} />}
       </div>
     </Layout>
   );

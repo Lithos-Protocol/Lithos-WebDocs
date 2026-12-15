@@ -649,7 +649,7 @@
 .app .benefitSec h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: #ece6fb; }
 .app .benefitSec p { margin: 0; font-size: 12.5px; line-height: 1.6; color: #b4adc6; text-wrap: pretty; }
 .app .benefitSec .benefitFoot { font-size: 11.5px; color: var(--dim); }
-.benefitRows { display: grid; margin: 0; padding: 2px 12px; border-radius: 11px; background: rgba(255, 255, 255, .02); border: 1px solid rgba(255, 255, 255, .05); }
+.app .benefitRows { display: grid; margin: 0; padding: 4px 16px; border-radius: 11px; background: rgba(255, 255, 255, .02); border: 1px solid rgba(255, 255, 255, .05); }
 .benefitRows > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
 .benefitRows > div:last-child { border-bottom: 0; }
 .benefitRows dt { font-size: 12.5px; font-weight: 550; color: #ddd6ee; }

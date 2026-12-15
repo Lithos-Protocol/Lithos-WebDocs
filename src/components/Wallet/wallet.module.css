@@ -1,0 +1,113 @@
+/* Wallet page in the LithosDex V2 and SigmaFi design system. The root also carries DexV2's .app, which supplies
+ * the palette, type and motion tokens; every rule here is scoped under .page so it outranks .app's resets. */
+
+.page .barMark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #d8ceff; background: linear-gradient(140deg, rgba(183, 166, 250, .22), rgba(116, 202, 255, .12)); border: 1px solid var(--pline-2); box-shadow: 0 2px 12px rgba(100, 149, 255, .18); }
+.page .readChip { cursor: default; }
+/* The page title sits in the bar: no second heading below it. */
+.page .barTitle { margin: 0; padding: 0; border: none; font-family: inherit; font-size: 22px; font-weight: 650; letter-spacing: -.045em; line-height: 1.2; width: fit-content; background: linear-gradient(105deg, #f5f3ff 20%, #cdbfff 85%, #aacdf7); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.page .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(183, 166, 250, .25); border-top-color: var(--ask); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* Keyframe names are local to each CSS module, so the ones this file uses are its own */
+@keyframes fade { from { opacity: 0; } }
+@keyframes rowIn { from { opacity: 0; transform: translateY(5px); } 40% { opacity: .85; } }
+
+/* ---------- Overview: the balance card and the rewards panel end level ---------- */
+.page .hero { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+.page .balance { display: grid; align-content: start; gap: 16px; padding: 20px 22px 18px; }
+.page .bigNum { display: flex; align-items: center; gap: 12px; margin-top: -6px; font-size: 36px; font-weight: 450; letter-spacing: -.035em; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
+.page .bigNum small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.page .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 13px; background: var(--well); border: 1px solid rgba(255, 255, 255, .06); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .35); }
+.page .stats > div { display: grid; gap: 2px; min-width: 0; padding: 11px 14px 12px; }
+.page .stats > div + div { border-left: 1px solid rgba(255, 255, 255, .05); }
+.page .statLabel { font-size: 11px; color: var(--muted); }
+.page .statValue { font-size: 15px; font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page .statValue small { font-size: 11.5px; font-weight: 450; color: var(--muted); }
+.page .statSub { font-size: 11px; color: var(--dim); line-height: 1.4; }
+.page .addr { display: grid; gap: 5px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .06); }
+.page .addrHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.page .addrText { display: block; padding: 7px 10px; border-radius: 9px; background: var(--well); border: 1px solid rgba(255, 255, 255, .06); font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.5; color: var(--soft); word-break: break-all; }
+.page .addrNote { font-size: 11px; color: var(--dim); }
+
+/* ---------- Secondary panels ---------- */
+.page .panel { display: flex; flex-direction: column; min-width: 0; border-radius: 16px; background: linear-gradient(180deg, #11141f, #0f121b 240px); border: 1px solid rgba(255, 255, 255, .07); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 14px 32px -20px rgba(0, 0, 0, .85); }
+.page .panelHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--head); border-radius: 16px 16px 0 0; }
+.page .panelHead h3 { font-size: 13.5px; }
+.page .headSide { display: flex; align-items: center; gap: 8px; }
+.page .panelBody { display: flex; flex-direction: column; gap: 14px; flex: 1; padding: 16px; }
+.page .pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.page .pairs > div { display: grid; gap: 2px; min-width: 0; }
+.page .pairValue { font-size: 22px; font-weight: 500; letter-spacing: -.025em; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.page .pairValue small { font-size: 12px; font-weight: 450; letter-spacing: 0; color: var(--muted); }
+.page .pairGood { color: var(--bid); }
+.page .confirm { display: grid; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.5; color: #dcd4ef; background: rgba(183, 166, 250, .06); border: 1px solid rgba(183, 166, 250, .24); animation: fade .25s var(--ease); }
+.page .confirmBtns { display: flex; justify-content: flex-end; gap: 8px; }
+.page .claimBtn { margin-top: auto; }
+.page .txLine { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+.page .txLine code { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #cfc6df; }
+
+.page .arbBody { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.page .arbNote { font-size: 12px; line-height: 1.55; color: var(--muted); }
+
+/* ---------- Tokens ---------- */
+.page .secHead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.page .secHead h2 { font-size: 17px; letter-spacing: -.02em; }
+.page .secTools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page .chipCount { margin-left: 5px; font-size: 10.5px; font-weight: 500; color: var(--dim); }
+.page .nftBar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--soft); background: rgba(255, 255, 255, .012); }
+.page .nftSwitch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
+.page .nftSwitch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.page .nftSwitch i { position: relative; flex: none; width: 30px; height: 17px; border-radius: 999px; background: #23263a; border: 1px solid rgba(255, 255, 255, .1); transition: background-color .3s var(--glide), border-color .3s; }
+.page .nftSwitch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #8d84a3; transition: transform .3s var(--glide), background-color .3s; }
+.page .nftSwitch input:checked + i { background: rgba(183, 166, 250, .25); border-color: rgba(183, 166, 250, .5); }
+.page .nftSwitch input:checked + i::after { transform: translateX(13px); background: #e2d8ff; }
+.page .nftSwitch input:focus-visible + i { box-shadow: var(--ring); }
+.page .nftNote { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.page .nftActions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+
+.page .tokenTable td:first-child { width: 44%; }
+.page .tokenTable tbody tr { animation: rowIn .55s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 30ms); }
+.page .tokenTable tbody td { white-space: normal; }
+.page .tokenCol { display: flex; align-items: center; gap: 10px; }
+.page .rowCheck { flex: none; accent-color: var(--ask); }
+.page .tokenCell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 8px; outline-offset: 3px; }
+.page .tokenCell a { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.page .tokenText { display: grid; gap: 1px; min-width: 0; }
+.page .tokenName { font-size: 13.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page .tokenNameUnverified { font-size: 13.5px; font-weight: 500; color: #b9b3c9; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page .tokenSub { font-size: 11px; color: var(--dim); }
+.page .tokenSubLink { font-size: 11px; color: #a8d8ff; }
+.page .tokenSubWarn { font-size: 11px; color: var(--bad); }
+.page .balanceCell { font-size: 13.5px; color: var(--text) !important; }
+.page .unit { font-size: 11px; color: var(--dim); }
+.page .idCell { display: inline-flex; align-items: center; gap: 6px; }
+.page .idTag { font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 1px 7px; border-radius: 6px; color: #b9b2cc; background: rgba(255, 255, 255, .035); border: 1px solid rgba(255, 255, 255, .07); }
+.page .tableFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 16px 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.page .tableFoot > div:nth-child(2) { margin-left: auto; }
+.page .tableFoot [class*='pager'] { padding: 4px 0; }
+.page .pageSize { display: inline-flex; align-items: center; gap: 8px; }
+.page .select { height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px; color: var(--soft); background: var(--well); border: 1px solid rgba(255, 255, 255, .11); }
+.page .select:focus { outline: none; border-color: rgba(183, 166, 250, .48); box-shadow: var(--ring); }
+
+/* Copy: an icon that turns into a tick for a moment */
+.page .copy { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 6px; color: #9f95b5; transition: color var(--fast), background-color var(--fast); }
+.page .copy:hover { color: #e2d8ff; background: rgba(183, 166, 250, .08); }
+.page .copied { color: var(--bid) !important; }
+
+/* ---------- No key yet ---------- */
+.page .gate { display: grid; justify-items: center; gap: 12px; max-width: 460px; margin: 48px auto 0; padding: 28px 26px 26px; text-align: center; }
+.page .gate h2 { font-size: 19px; }
+.page .gate p { font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.page .gateRow { display: flex; gap: 10px; width: 100%; margin-top: 4px; }
+.page .gateRow input { flex: 1; }
+
+.page .loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 60px 20px; color: var(--muted); font-size: 12.5px; }
+
+@media (max-width: 980px) {
+  .page .hero, .page .arbBody { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .page .stats { grid-template-columns: minmax(0, 1fr); }
+  .page .stats > div + div { border-left: 0; border-top: 1px solid rgba(255, 255, 255, .05); }
+  .page .bigNum { font-size: 30px; }
+  .page .pairs { grid-template-columns: minmax(0, 1fr); }
+}

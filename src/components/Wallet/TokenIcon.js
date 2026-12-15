@@ -73,12 +73,14 @@ export function TrustBadge({ status, title, bondState }) {
   );
 }
 
-const TRUST = {
+export const TRUST = {
   verified: { label: 'Verified', glyph: '✓', cls: 'trustVerified', hint: 'On the verified list this client ships with' },
   unverified: { label: 'Unverified', cls: 'trustUnverified', hint: 'Not on the verified list: anyone can mint a token or create a pool' },
   unchecked: { label: 'Not checked', cls: 'trustUnverified', hint: 'The client has not yet read this pool’s genesis' },
   unsafe: { label: 'Can be drained', glyph: '!', cls: 'trustUnsafe', hint: 'Its genesis breaks a fact the pool contracts rely on' },
   provision: { label: 'LD-NFT', glyph: '✓', cls: 'trustProvision', hint: 'Owns a provision on a LithosDex pool, checked by this client' },
+  v2provision: { label: 'V2 provision', glyph: '✓', cls: 'trustProvision', hint: 'Owns a full-range provision on a LithosDex V2 pool, read from this client' },
+  clPosition: { label: 'CL position', glyph: '✓', cls: 'trustProvision', hint: 'Owns a LithosDex V2 concentrated-liquidity position, read from this client' },
   fakeNft: { label: 'Not an LD-NFT', glyph: '!', cls: 'trustUnsafe', hint: 'Named like a provision NFT, but owns no open provision' },
   checking: { label: 'Checking', cls: 'trustUnverified', hint: 'Asking the client whether this token owns a provision' },
   bond: { label: 'ZC-Bond', glyph: '✓', cls: 'trustBond', hint: 'A SigmaFi bond asset, checked against the order that minted it' },

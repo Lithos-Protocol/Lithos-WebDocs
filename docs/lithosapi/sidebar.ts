@@ -461,6 +461,24 @@ const sidebar: SidebarsConfig = {
         },
         {
           type: "doc",
+          id: "lithosapi/schemas/walletconsolidationrequest",
+          label: "WalletConsolidationRequest",
+          className: "schema",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/schemas/walletconsolidationcheck",
+          label: "WalletConsolidationCheck",
+          className: "schema",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/schemas/walletconsolidationresult",
+          label: "WalletConsolidationResult",
+          className: "schema",
+        },
+        {
+          type: "doc",
           id: "lithosapi/schemas/wallettoken",
           label: "WalletToken",
           className: "schema",
@@ -523,6 +541,18 @@ const sidebar: SidebarsConfig = {
           type: "doc",
           id: "lithosapi/resume-wallet-arb-stake",
           label: "Resume arb after a reclaim",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/check-wallet-consolidation",
+          label: "Check a wallet consolidation",
+          className: "api-method post",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/consolidate-wallet",
+          label: "Consolidate the wallet",
           className: "api-method post",
         },
       ],
@@ -1326,6 +1356,12 @@ const sidebar: SidebarsConfig = {
           type: "doc",
           id: "lithosapi/get-ld-2-pool-recent-activity",
           label: "A V2 pool's recent activity",
+          className: "api-method get",
+        },
+        {
+          type: "doc",
+          id: "lithosapi/get-ld-2-market",
+          label: "ErgoDEX and Mew pools on a pair",
           className: "api-method get",
         },
         {

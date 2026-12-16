@@ -3,117 +3,96 @@ sidebar_position: 1
 sidebar_label: Overview
 tags:
   - lithosdex
-description: What LithosDex is, how a trade is priced, what it costs, and how orders reach the pool.
+description: What LithosDex V2 is, how Lithos-block protection works, and how traders, liquidity providers and miners each benefit.
 ---
 
-# LithosDex
+# LithosDex V2
 
 <span className="badge badge--success">Standard</span>
 
-*For anyone trading through the Lithos client. No Ergo or smart contract experience needed.*
+*For anyone trading, providing liquidity or mining with LithosDex V2. No Ergo or smart contract experience needed for this page.*
 
-LithosDex is a decentralized exchange for ERG, LIT and other Ergo tokens. It runs entirely on Ergo
-smart contracts, and your Lithos client includes a web interface for it. This page explains how a trade
-is priced, what it costs, and how your trade reaches the exchange, using the ERG:LIT pool as the
-example.
+LithosDex V2 is a decentralized exchange built directly around Lithos block production on Ergo. Like a standard automated market maker (AMM), anyone can swap tokens or provide liquidity on chain without trusting an operator. What makes V2 different is **block-aware settlement**: V2 pools charge a higher fee in normal blocks to deter toxic arbitrage bots, and refuse public swaps inside Lithos blocks so orders clear together in a single fair batch at lower fees—with sandwich protection, peer-to-peer order matching (CoW), and atomic multi-venue routing built into the contracts.
 
-It does not cover the other pools, which are in [Choosing a pool](./pools.mdx), depositing into a pool,
-which is in [Providing liquidity](./liquidity.mdx), or the settings a miner uses to fill other people's
-orders, which are in [Batching and orders](../configuration/batching.mdx).
+This page introduces how LithosDex V2 works, why it benefits traders, liquidity providers and miners, and where to read next depending on what you want to do. Legacy V1 documentation remains available under [LithosDex V1 (legacy)](./v1/overview.mdx).
 
-## How the price is set
+## One mode per block
 
-The ERG:LIT pool holds ERG and LIT together in a single box on Ergo. You trade against the pool, not
-against another person, so a trade never waits for someone to take the other side. Every other
-LithosDex pool works the same way with its own pair, either ERG and a token or two tokens.
+Every Ergo block treats LithosDex V2 pools in one of two ways, enforced directly by each pool's contract:
 
-The pool sets its price from its own reserves. It keeps the product of its ERG and its LIT constant
-across a trade, before fees. Two things follow from that:
+| Block type | Who can swap | Fee tier | How trades clear |
+|---|---|---|---|
+| **Normal block** (non-Lithos miner) | Anyone (via public order or direct swap) | **Public fee** (e.g. 1.00% on the ERG/LIT hub; 1.00%–5.00% on CL positions) | Standard AMM swaps, filled one transaction at a time |
+| **Lithos block** (mined by an active Lithos lender) | Only the **settlement singleton** | **Protected fee** (e.g. 0.45% on the ERG/LIT hub; 0.30%–0.50% on most CL positions) | Uniform batch clearing: CoW crossing, split & multi-hop routing, and rebated arbitrage |
 
-- **Every trade moves the price.** Buying LIT takes LIT out of the pool and puts ERG in, so the next
-  LIT costs a little more.
-- **Large trades move it further.** The bigger your trade is against the reserves, the worse your
-  average price. The web interface shows the price you will get before you confirm.
+Public swaps are blocked inside Lithos blocks—and also in blocks mined by any of the next five queued Lithos lenders—so nobody can slip a public trade ahead of a Lithos settlement. Liquidity deposits, redemptions, fee claims, CL management and rollup fee auction buys work in any block.
 
-The reserves belong to **liquidity providers**, who deposit ERG and LIT together and earn the fees
-trades pay.
+## Who benefits, and how
 
-## What a trade costs
+LithosDex V2 aligns traders, liquidity providers (LPs) and miners around the same settlement mechanism instead of letting outside MEV and arbitrage bots extract value from all three.
 
-Every swap on ERG:LIT pays about 0.3% of what you put in, in two equal parts. Other pools set their
-own fees, shown on each pool's page:
+### Benefits for traders
 
-| Fee | Share of your input | Where it goes |
-|---|---|---|
-| Pool fee | 0.15% | Stays in the reserves, which raises the value of every provider's share |
-| Permanent fee | 0.15% | Set aside for providers, who claim it separately |
+- **Sandwich & MEV resistance.** In Lithos blocks, every protected order on a pair clears at one uniform price per side. A per-pair **direction lock** prevents reversing the pair's trade direction later in the same block, and every order enforces a **maximum price drop** (`maxDropBps`) from the previous block's confirmed state on top of your minimum output.
+- **Coincidence of Wants (CoW).** When buy and sell orders arrive in the same Lithos block, they cross directly at the previous block's liquidity-weighted midpoint with **zero price impact** and a flat **0.30% fee per side**—cheaper than trading through pool reserves.
+- **Lower protected fees.** Waiting for a Lithos block gives you access to every V2 pool's protected fee tier (0.45% on the ERG/LIT hub instead of 1.00% public; 0.30%–0.50% on most CL positions instead of 3.00%–5.00%).
+- **Best execution across venues.** Single-pair orders automatically split across V2 full-range pools, CL positions, the V1 ERG/LIT hub, ErgoDEX pools and MewFinance pools at equal marginal price. You keep **65%** of the improvement over the best single pool.
+- **Atomic multi-hop routing.** Pairs with no direct pool—or routes where splitting direct + multi-hop pays more—settle atomically across 2 to 4 hops in a single Lithos block, removing the price risk of placing separate swaps manually.
+- **Built-in Limit and TWAP orders.** Rest partial **Limit orders** at a target price or split large trades into **TWAP streams** across Lithos blocks to minimize impact and catch CoW counterflow.
+- **Flexible execution fees.** Pay the Lithos fee in ERG (**0.022 ERG**) or save ~9% with the **LIT tier** (**0.010 ERG + 0.010 ERG worth of LIT**). Small swaps under **5 ERG** default to fast Public execution (**0.003 ERG** executor fee) when that costs less overall.
 
-On top of that you pay:
+### Benefits for liquidity providers (LPs)
 
-- **A network fee** on the transaction you send, as with any Ergo transaction.
-- **An executor fee**, if you trade with an order. It is paid only when a miner fills the order.
+- **Protection from toxic arbitrage (LVR).** On standard DEXs, arbitrage bots continuously pick off stale prices for minimal fees. V2 pools charge high public fees in normal blocks, forcing outside bots to clear a wide spread—blocking small toxic trades and paying LPs far more when prices move sharply.
+- **50% arbitrage rebate.** When a Lithos block closes a price gap between venues at the lower protected fee, **50% of the arbitrage surplus** is paid directly back to the V2 pools that moved, weighted by ERG value traded.
+- **Zero-IL crossing fees.** Whenever orders cross via CoW, listed V2 pools on the pair earn **0.15% per side** without their reserves moving at all—pure fee income with zero impermanent loss.
+- **Single-pair surplus & multi-hop routing shares.** LPs earn **15%** of the routed saving on single-pair splits, plus up to **0.20%** of output on multi-hop chained trades that route through their V2 pools.
+- **Concentrated liquidity (CL) made practical.** Focus capital into a tight price band for higher capital efficiency, pair it with a 3%–5% public shield against outside bots and a 0.30%–0.50% protected fee for honest order flow, and adjust both fees and price range in place with **Configure** without withdrawing.
+- **Clean full-range exit.** Redeeming the last remaining provision of any V2 full-range pool (including the hub) cleanly closes the pool and its fee vault, returning all remaining reserves, fees and rent.
 
-## Orders and direct trades
+### Benefits for miners and block producers
 
-A trade reaches the pool in one of two ways. The **Use orders** switch in the web interface picks
-between them, and it is on by default:
+- **Shared rollup income for all Lithos miners.** Every Lithos block's holding box receives ERG from rollup fee boxes funded by:
+  - **0.15% per side** of CoW crossed volume
+  - **Lithos execution fees** (0.012 ERG per ERG-only order; 0.010 ERG per LIT-tier order)
+  - **50%** of in-block arbitrage surplus
+  - **20%** of single-pair routed savings (plus the LP 15% when no V2 pool was on the route)
+  - **At least half** of every multi-hop chain's 0.10%–0.40% routing fee (always at least 0.10% of routed output)
+  - Proceeds from **public Dutch auctions** selling any non-ERG rollup tokens for ERG
+- **Direct producer incentives in LIT.** The miner who produces a Lithos block earns roughly **0.010 ERG worth of LIT** per protected order and per external order—paid directly from LIT-tier orders or bought on the market via `LD2_BuyLit` for ERG-only orders, creating continuous organic demand for LIT.
+- **Capital-efficient block building.** Producers can clear fee auctions, SigmaFi lots, Machina orders and other external liquidity inside batches with zero upfront capital, and settlements split their producer input off the isolated **arb stake** and sweep leftover change back fee-free in the same block.
 
-| | Order | Direct trade |
-|---|---|---|
-| What you send | An order box that holds your funds and your terms | A transaction that spends the pool itself |
-| Who completes it | A miner, who fills the order against the pool | You, if your transaction lands |
-| Extra cost | The executor fee, 0.003 ERG by default, paid only on fill | None |
-| When several trades arrive at once | Miners fill them one after another in the same block | Only one can spend the current pool box. The rest fail and must be sent again |
-| If you change your mind | Cancel the order and your funds come back | Nothing to cancel once it is sent |
+## Using the V2 web interface
 
-**Use orders.** The pool is one box, so direct trades collide with each other and with miners. A
-miner filling orders replaces any unconfirmed direct trade in the blocks it builds, and that trade then
-has to be sent again against the new pool. An order does not collide: it waits in its own box until a
-miner fills it at your price or better.
-
-[Trading with orders](./orders.mdx) covers placing, following and cancelling an order.
-
-## Who fills orders
-
-Miners do. A Lithos miner with block transactions turned on fills LithosDex orders in the blocks it
-mines, and keeps each order's executor fee. A miner can also fill orders by broadcasting them to the
-network, paying the network fee out of the executor fee.
-
-Filling is permissionless and checked by the order's own contract. A miner cannot fill your order at a
-worse price than your minimum, and cannot take anything but the executor fee you set.
-
-**An order paying less than miners accept waits.** Miners skip orders whose executor fee is below
-their own minimum. The default executor fee clears the shipped minimum of every miner running this
-client, so leave it unless you have a reason to change it.
-
-## Using the web interface
-
-Open **LithosDex** in the client's navigation bar. Every tab but **Pools** acts on the pool chosen in
-the header, ERG:LIT by default. The interface has the following tabs:
+Open **LithosDex** in the client's navigation bar (`/dex/v2`). Everything is organized into four tabs:
 
 | Tab | What you do there |
 |---|---|
-| **Swap** | Trade one side of the pool for the other, and follow or cancel your orders |
-| **Liquidity** | Deposit into the pool, close a position, or look up a provision NFT |
-| **Flush** | Move the permanent fees the pool has collected into the vault, where providers claim them |
-| **Fees** | See and claim the permanent fees your positions have earned |
-| **History** | Chart the fees earned over time, for the whole pool or one position. Verified pools only |
-| **Pools** | Find a pool, check its badge, or create a pool |
+| **Swap** | Place Protected or Public swaps (with automatic single-pair split & multi-hop routing), partial **Limit** orders, and **TWAP** streams; inspect the price chart, recent activity and your open orders |
+| **Pools** | Browse every V2 hub, full-range pool and CL position with liquidity, 24h volume, Est. APR, 7-day daily move (`σ`) and fees; create a new full-range pool; open **LP Benefits** |
+| **Positions** | Manage your full-range provisions and CL positions, view **Vs holding**, **Time in range** and edge alerts, reconfigure CL presets, execute pending mints, or look up any V2 provision/position ID |
+| **Auctions** | Monitor and buy live rollup fee Dutch auctions (single or batch) as their prices step down toward the floor |
 
-Anything that sends a transaction needs the client's API key. Enter it under **Settings** on the Swap
-tab. The key is kept in memory, so you enter it again after refreshing the page, unless you turn on
-**Remember API key in this browser**. Read
-[Remembering the key in the web panel](../configuration/node.mdx#remembering-the-key-in-the-web-panel)
-before you do. **Settings** also holds auto-refresh and your own executor fee for new orders.
+To access legacy pools during migration, select **LithosDex V1** in the top toolbar.
+
+Any action that signs a transaction requires your client's API key (entered under the menu → **Client settings**). Read [Node connection and security](../configuration/node.mdx) before remembering your API key in the browser.
 
 :::danger Your client signs with your node wallet
-LithosDex trades spend funds from the node wallet the client uses. Keep the client's port off the open
-internet, and change the shipped API key. See [Node connection and security](../configuration/node.mdx).
+LithosDex trades and liquidity operations spend funds from the node wallet your Lithos client uses. Keep the client's HTTP port off the public internet and change the default API key.
 :::
 
-## Next steps
+## Where to read next
 
-- [Choosing a pool](./pools.mdx): the other pools, and what the client checks before you trade on them.
-- [Trading with orders](./orders.mdx): placing, following and cancelling an order.
-- [Providing liquidity](./liquidity.mdx): depositing into a pool and claiming its fees.
-- [Batching and orders](../configuration/batching.mdx): the settings for filling other people's orders.
+**For everyday traders and newcomers (Standard)**
+- [Trading and orders](./orders.mdx): Protected vs Public swaps, CoW, multi-hop routing, Limit orders, TWAP streams and swap settings.
+- [Fees, rebates and shares](./fees.mdx): every fee a trader pays, every stream an LP or miner earns, and worked examples.
+- [Pools and venues](./pools.mdx): pool types, ErgoDEX & Mew venues, volatility readings and token verification.
+
+**For liquidity providers and power users (Advanced)**
+- [Providing liquidity](./liquidity.mdx): full-range provisions, CL positions, presets, guardrails, risk analytics and position lookups.
+- [Creating pools and CL positions](./creating-a-pool.mdx): 5-stage genesis-verified pool creation, market price ratios and 2-step CL minting.
+- [Rollup fee auctions](./auctions.mdx): how Dutch auctions turn rollup tokens into ERG, and how to buy them.
+
+**For miners, operators and protocol engineers (Advanced / Expert)**
+- [Miners and block producers](./miners.mdx): rollup payouts, `LD2_BuyLit`, arb stake sweeps/refills and candidate configuration.
+- [Settlement architecture and MEV guarantees](./settlement.mdx): contracts, invariants, sandwich-resistance rules, CoW midpoint math, governance and security boundaries.

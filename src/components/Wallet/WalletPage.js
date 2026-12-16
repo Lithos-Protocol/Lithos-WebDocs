@@ -283,12 +283,80 @@ function Balance({ t }) {
   return exact === shown ? <span>{shown}</span> : <Hint text={`Exactly ${exact}`}>{shown}</Hint>;
 }
 
-/** The spendable balance with what else the wallet holds, and the primary address. */
-function BalanceCard({ balances, arb, verifiedCount }) {
+/** The spendable balance with what else the wallet holds, UTXO consolidation, and the primary address. */
+function BalanceCard({ balances, arb, verifiedCount, onConsolidated }) {
   const tokens = balances.tokens ?? [];
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState(null); // null = client default (`wallet.seed.target-utxos`), or 1
+  const [defaultTarget, setDefaultTarget] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState(null);
+  const [failure, setFailure] = useState(null);
+  const seqRef = useRef(0);
+
+  const runCheck = useCallback(async (nextTarget) => {
+    const seq = ++seqRef.current;
+    setOpen(true);
+    setTarget(nextTarget);
+    setChecking(true);
+    setFailure(null);
+    setResult(null);
+    try {
+      const res = await api.checkConsolidation(nextTarget);
+      if (seqRef.current !== seq) return;
+      setCheck(res);
+      if (nextTarget == null && res?.targetUtxos) setDefaultTarget(res.targetUtxos);
+    } catch (e) {
+      if (seqRef.current !== seq) return;
+      setCheck(null);
+      setFailure({ kind: 'check', msg: e.message });
+    } finally {
+      if (seqRef.current === seq) setChecking(false);
+    }
+  }, []);
+
+  const runConsolidate = async () => {
+    setSending(true);
+    setFailure(null);
+    setResult(null);
+    try {
+      const res = await api.consolidateWallet(target);
+      setResult(res);
+      setOpen(false);
+      setCheck(null);
+      onConsolidated();
+    } catch (e) {
+      setFailure({ kind: 'send', msg: e.message });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const closeConsolidate = () => {
+    seqRef.current += 1;
+    setOpen(false);
+    setChecking(false);
+    setFailure(null);
+  };
+
+  const reemission = check ? big(check.reemissionNanoErgs) : 0n;
+  const defaultLabel = defaultTarget ? `Default (${fmtInt(defaultTarget)})` : 'Default';
+
   return (
     <section className={`${d.card} ${w.balance}`} aria-label="Balance">
-      <span className={d.eyebrow}>Spendable</span>
+      <div className={w.balanceHead}>
+        <span className={d.eyebrow}>Spendable</span>
+        <button
+          type="button"
+          className={d.ghostSm}
+          disabled={checking || sending}
+          onClick={() => (open ? closeConsolidate() : runCheck(null))}
+        >
+          {checking ? 'Checking…' : open ? 'Close' : 'Consolidate'}
+        </button>
+      </div>
       <div className={w.bigNum}>
         <TokenIcon tokenId="ERG" size={30} />
         {fmtErgAmount(balances.nanoErgs, 4)} <small>ERG</small>
@@ -314,6 +382,119 @@ function BalanceCard({ balances, arb, verifiedCount }) {
           <span className={w.statSub}>At the arb address, not in Spendable</span>
         </div>
       </div>
+
+      {open && (
+        <div className={w.confirm}>
+          <div className={w.confirmHead}>
+            <strong>Consolidate UTXOs</strong>
+            <Seg
+              label="Consolidation target"
+              value={target}
+              onChange={(v) => runCheck(v)}
+              options={[
+                [null, defaultLabel, 'Keep the client seed target for parallel transactions', sending],
+                [1, 'Merge to 1', 'Merge as many boxes as one transaction allows', sending],
+              ]}
+            />
+          </div>
+
+          {checking ? (
+            <span className={w.nftNote}>
+              <i className={w.spin} /> Checking wallet boxes…
+            </span>
+          ) : check?.outcome === 'eligible' ? (
+            <>
+              <span>
+                Merge <strong>{plural(check.boxesMerged, 'box', 'boxes')}</strong> of {fmtInt(check.boxesNow)} into{' '}
+                {plural(check.boxesCreated, 'box', 'boxes')} (<strong>{plural(check.boxesAfter, 'box', 'boxes')}</strong>{' '}
+                after).
+              </span>
+              <span className={w.consolidateMeta}>
+                Moves {fmtErg(check.nanoErgs)} ERG
+                {check.tokens?.length > 0 ? ` and ${plural(check.tokens.length, 'token')}` : ''} to your primary
+                address · Fee {fmtErg(check.minerFeeNanoErgs)} ERG
+                {reemission > 0n ? ` + ${fmtErg(reemission)} ERG re-emission` : ''}.
+                {check.boxesAfter > check.targetUtxos
+                  ? ' Another pass can merge the rest once this confirms.'
+                  : ''}
+                {check.blocksUntilRent != null && check.blocksUntilRent < 50000
+                  ? ` Oldest eligible box owes rent in ${fmtInt(check.blocksUntilRent)} blocks.`
+                  : ''}
+              </span>
+              <span className={w.confirmBtns}>
+                <button type="button" className={d.ghostBtn} onClick={closeConsolidate} disabled={sending}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`${d.cta} ${d.ctaCompact}`}
+                  onClick={runConsolidate}
+                  disabled={sending}
+                >
+                  <span>{sending ? 'Consolidating…' : 'Consolidate'}</span>
+                </button>
+              </span>
+            </>
+          ) : check?.outcome === 'awaiting-reconciliation' ? (
+            <>
+              <span>An earlier consolidation has not confirmed yet. Wait for the next block, then check again.</span>
+              <span className={w.confirmBtns}>
+                <button type="button" className={d.ghostBtn} onClick={closeConsolidate}>
+                  Close
+                </button>
+                <button type="button" className={d.ghostSm} onClick={() => runCheck(target)}>
+                  Check again
+                </button>
+              </span>
+            </>
+          ) : check?.outcome === 'no-work' ? (
+            <>
+              <span>
+                {check.eligibleBoxes < 2
+                  ? `Nothing to merge: ${plural(check.boxesNow, 'box', 'boxes')} in the wallet, ${plural(check.eligibleBoxes, 'eligible box', 'eligible boxes')} available to spend now.`
+                  : `Wallet holds ${plural(check.boxesNow, 'box', 'boxes')} (${fmtInt(check.eligibleBoxes)} eligible), already at or under the ${fmtInt(check.targetUtxos)}-box target kept for parallel transactions.`}
+              </span>
+              <span className={w.confirmBtns}>
+                <button type="button" className={d.ghostBtn} onClick={closeConsolidate}>
+                  Close
+                </button>
+                {target == null && check.eligibleBoxes >= 2 && (
+                  <button type="button" className={d.ghostSm} onClick={() => runCheck(1)}>
+                    Check merging to 1
+                  </button>
+                )}
+              </span>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {failure && (
+        <Callout tone="bad" icon="alert">
+          <strong>{failure.kind === 'check' ? 'Could not check consolidation.' : 'Consolidation failed.'}</strong>{' '}
+          {failure.msg}
+        </Callout>
+      )}
+      {result && (
+        <Callout
+          tone={result.outcome === 'accepted' ? 'good' : 'warn'}
+          icon={result.outcome === 'accepted' ? 'check' : 'alert'}
+        >
+          <strong>
+            {result.outcome === 'accepted' ? 'Wallet consolidated.' : 'Consolidation sent, not yet confirmed.'}
+          </strong>{' '}
+          Merged {plural(result.check?.boxesMerged ?? 0, 'box', 'boxes')} into{' '}
+          {plural(result.check?.boxesCreated ?? 1, 'box', 'boxes')} ({plural(result.check?.boxesAfter ?? 0, 'box', 'boxes')}{' '}
+          after), fee {fmtErg(result.check?.minerFeeNanoErgs ?? 1_000_000)} ERG.
+          {result.txId && (
+            <span className={w.txLine}>
+              <code>{shortId(result.txId, 10, 8)}</code>
+              <span>{result.outcome}</span>
+            </span>
+          )}
+        </Callout>
+      )}
+
       <div className={w.addr}>
         <div className={w.addrHead}>
           <span>Primary address</span>
@@ -1087,7 +1268,7 @@ export default function WalletPage() {
               {balances ? (
                 <>
                   <div className={w.hero}>
-                    <BalanceCard balances={balances} arb={arb} verifiedCount={verifiedCount} />
+                    <BalanceCard balances={balances} arb={arb} verifiedCount={verifiedCount} onConsolidated={refresh} />
                     <RewardsPanel rewards={rewards} error={rewardsError} onClaimed={refresh} />
                   </div>
                   <ArbPanel arb={arb} error={arbError} onChanged={refresh} />

@@ -373,10 +373,73 @@ export function poolLiquidityErg(pool, tokensMap) {
 }
 
 /**
- * The market price of X in Y, display units, from V2 pools: the pool on the pair with the most real reserves,
- * else both tokens' ERG values at pool midpoints. Null when no pool prices both.
+ * Combine external AMM pools (ErgoDEX and Mew from `GET /dex/v2/market`) into one spot price of
+ * `tokenX` in `tokenY` display units, weighted by `depthErg` (geometric mean, so the result is
+ * invariant to pair direction and resists extreme-priced dust pools). Falls back to
+ * `sqrt(reserveA * reserveB)` weighting when no pool carries an ERG depth reading.
  */
-export function marketPrice(pools, tokensMap, tokenX, tokenY) {
+export function externalMarketPrice(market, tokenX, tokenY) {
+  if (!market || !Array.isArray(market.pools) || !market.pools.length) return null;
+  const same = market.tokenA === tokenX && market.tokenB === tokenY;
+  const rev = market.tokenA === tokenY && market.tokenB === tokenX;
+  if (!same && !rev) return null;
+
+  const valid = [];
+  for (const p of market.pools) {
+    const rawP = Number(p.price);
+    if (!(rawP > 0) || !Number.isFinite(rawP)) continue;
+    const price = same ? rawP : 1 / rawP;
+    const depthNano = p.depthErg != null ? Number(p.depthErg) : 0;
+    const rA = Number(p.reserveA || 0);
+    const rB = Number(p.reserveB || 0);
+    const fallbackW = rA > 0 && rB > 0 ? Math.sqrt(rA * rB) : 0;
+    valid.push({
+      pool: p,
+      price,
+      depthNano: Number.isFinite(depthNano) && depthNano > 0 ? depthNano : 0,
+      fallbackW: Number.isFinite(fallbackW) && fallbackW > 0 ? fallbackW : 0,
+    });
+  }
+  if (!valid.length) return null;
+
+  const hasDepth = valid.some((v) => v.depthNano > 0);
+  const used = hasDepth ? valid.filter((v) => v.depthNano > 0) : valid.filter((v) => v.fallbackW > 0);
+  if (!used.length) return null;
+
+  let wSum = 0;
+  let logSum = 0;
+  let depthNanoSum = 0;
+  const sourceSet = new Set();
+  for (const v of used) {
+    const w = hasDepth ? v.depthNano : v.fallbackW;
+    wSum += w;
+    logSum += w * Math.log(v.price);
+    depthNanoSum += v.depthNano;
+    if (v.pool.source) sourceSet.add(v.pool.source);
+  }
+  if (!(wSum > 0)) return null;
+  const price = Math.exp(logSum / wSum);
+  if (!(price > 0) || !Number.isFinite(price)) return null;
+
+  return {
+    price,
+    source: 'market',
+    pool: null,
+    sources: [...sourceSet],
+    poolCount: used.length,
+    depthErg: hasDepth ? depthNanoSum / 1e9 : null,
+    complete: market.complete !== false,
+  };
+}
+
+/**
+ * The market price of X in Y, display units, in priority order:
+ *   1. The V2 pool on the same pair with the largest `realX × realY`.
+ *   2. External ErgoDEX and Mew pools on the pair (`GET /dex/v2/market`), weighted by `depthErg`.
+ *   3. Both tokens' ERG values at V2 pool midpoints.
+ * Null when no source prices the pair.
+ */
+export function marketPrice(pools, tokensMap, tokenX, tokenY, market = null) {
   let deepest = null;
   let depth = 0n;
   for (const p of pools || []) {
@@ -390,11 +453,31 @@ export function marketPrice(pools, tokensMap, tokenX, tokenY) {
   }
   if (deepest) {
     const sp = poolSpotPrice(deepest.pool, tokensMap);
-    if (sp > 0) return { price: deepest.same ? sp : 1 / sp, pool: deepest.pool };
+    if (sp > 0) return { price: deepest.same ? sp : 1 / sp, source: 'v2-pool', pool: deepest.pool };
   }
+  const ext = externalMarketPrice(market, tokenX, tokenY);
+  if (ext) return ext;
   const xErg = tokensMap?.[tokenX]?.erg || 0;
   const yErg = tokensMap?.[tokenY]?.erg || 0;
-  return xErg > 0 && yErg > 0 ? { price: xErg / yErg, pool: null } : null;
+  return xErg > 0 && yErg > 0 ? { price: xErg / yErg, source: 'v2-erg', pool: null } : null;
+}
+
+/** Human-readable label for a `marketPrice` result's source. */
+export function marketSourceLabel(mkt, tickerX, tickerY) {
+  if (!mkt) return null;
+  if (mkt.pool) {
+    return `${tickerX}/${tickerY} ${mkt.pool.isHub ? 'hub' : mkt.pool.kind === 'CL' ? 'CL position' : 'pool'}`;
+  }
+  if (mkt.source === 'market') {
+    const names = (mkt.sources || []).map((s) => (s === 'ergodex' ? 'ErgoDEX' : s === 'mew' ? 'Mew' : s));
+    const who = names.length ? names.join(' & ') : 'ErgoDEX / Mew';
+    const depth =
+      mkt.depthErg != null
+        ? ` · ${mkt.depthErg >= 10 ? fmtCompact(mkt.depthErg) : fmtErg(mkt.depthErg)} ERG depth`
+        : '';
+    return `${who}${depth}`;
+  }
+  return 'V2 pools through ERG';
 }
 
 /**

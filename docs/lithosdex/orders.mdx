@@ -1,116 +1,110 @@
 ---
 sidebar_position: 2
+sidebar_label: Trading & orders
 tags:
   - lithosdex
-description: Placing a LithosDex order, what it locks and pays, following it until it fills, and cancelling it.
+description: Placing Protected and Public swaps, CoW crossing, automatic multi-hop routing, partial Limit orders, and TWAP streams on LithosDex V2.
 ---
 
-# Trading with orders
+# Trading and orders
 
 <span className="badge badge--success">Standard</span>
 
-*For anyone trading on LithosDex. Read the [LithosDex overview](./overview.mdx) first if you have not.*
+*For anyone swapping tokens on LithosDex V2. Read the [LithosDex V2 overview](./overview.mdx) first if you have not.*
 
-An order is how you trade on LithosDex without racing anyone for the pool. This page covers placing an
-order from the web interface, what it costs, how to follow it, and how to cancel it. Deposits and
-redemptions can be placed as orders too, and [Providing liquidity](./liquidity.mdx) covers what is
-particular to them.
+LithosDex V2 gives traders three order types—**Swap**, **Limit** and **TWAP**—behind one card. You pick the two tokens and an amount; the client automatically quotes both Protected and Public execution, finds the best split or multi-hop route across V2, V1, ErgoDEX and Mew venues, and highlights whichever mode pays more after fees.
 
-## What an order is
+## Protected vs Public swaps
 
-An order is a box on Ergo that holds the funds you are trading and states your terms. Its contract lets
-exactly two things happen to it:
+In **Swap** mode, the card shows two execution choices:
 
-- **A miner fills it.** The miner trades your funds against the pool, and the contract requires you to
-  receive at least your minimum. The miner keeps the executor fee and nothing else.
-- **You cancel it.** Only your key can spend it this way, and your funds come back to you.
-
-Nobody else can move the funds, and there is no time limit. An order that is never filled waits until
-you cancel it.
-
-## Placing a swap order
-
-To place a swap order from the web interface, follow these steps:
-
-1. Open **LithosDex**, choose the pool in the header, then open the **Swap** tab.
-2. Check that **Use orders** is on.
-3. Enter the amount you want to trade. Use the arrow between the two fields to switch which side you
-   sell.
-4. Choose a **Slippage** allowance. The interface turns it into the **Minimum received** written into
-   your order.
-5. On an unverified pool, tick **I understand this pool is not on the verified list**.
-6. Check the quote, then select **Place order**.
-
-[Choosing a pool](./pools.mdx) explains the verified list and why the client asks.
-
-The order is placed by an ordinary transaction from your node wallet. It appears under **Your orders**
-as soon as the client has sent it.
-
-### Choosing your slippage
-
-Your minimum is the only protection your order carries against the pool moving before it fills. Other
-trades in the same block can move the price in either direction, so:
-
-- **Too tight** and a small move leaves your order unfillable. It then waits until the price comes back,
-  or until you cancel it.
-- **Too loose** and your order fills at a worse price than you needed to accept.
-
-The fill is always at the pool's actual price at that moment. The minimum is a floor, not a target, so
-a looser allowance does not by itself make your trade worse.
-
-## What an order costs and locks
-
-The quote lists what the order needs:
-
-| Line | What it is | When you pay it |
+| | Protected | Public |
 |---|---|---|
-| **Executor fee** | What the miner who fills your order keeps. 0.003 ERG by default | Only when the order fills |
-| **Network fee** | The fee on the transaction that places the order | When you place it |
-| Total locked | Your trade amount plus the executor fee, held in the order box | Returned in full if you cancel |
+| **Where it fills** | Next **Lithos block** (uniform batch settlement) | Next **normal block** |
+| **Pool fee** | Lower protected tier (e.g. **0.45%** on ERG/LIT hub, **0.30%–0.50%** on most CL positions) | Higher public tier (e.g. **1.00%** on hub, **1.00%–5.00%** on CL positions) |
+| **Execution fee** | **0.022 ERG** (ERG tier) or **0.010 ERG + ~0.010 ERG in LIT** (LIT tier) | **0.003 ERG** executor fee (order-backed by default) |
+| **Sandwich & MEV protection** | **Yes** — uniform price per side, direction lock, and `maxDropBps` | No — standard public AMM swap |
+| **CoW crossing** | **Yes** — 0.30% per side with zero price impact when orders match | No |
+| **Multi-hop & split routing** | **Yes** — automatic across V2, V1 hub, ErgoDEX and Mew | Direct V2 pools on the pair only |
+| **Best for** | Most trades ≥ 5 ERG, large swaps, multi-hop pairs | Small direct swaps (< 5 ERG) or urgent trades when you cannot wait for a Lithos block |
 
-**A cancelled order pays no executor fee.** Cancelling is a transaction of its own, so it pays an
-ordinary network fee.
+### How the "Best" tag and defaults work
 
-### Changing the default fees
+- The **Best** tag compares **total net output after fees** alone (pool fees + execution fees + any multi-hop routing fee).
+- Direct swaps under **5 ERG** preselect **Public** by default even if Protected has a tiny edge, because fixed Lithos execution fees matter most on small amounts and Public fills on the next normal block.
+- **Wait caution.** Protected swaps wait for the next Lithos block. The card displays an amber caution whenever the route's realized daily volatility exceeds **10% per day** or Lithos's recent block share is under **15%**, reminding you that price movement while waiting can exceed the fee savings.
+- **TWAP suggestion.** On direct swaps of **100 ERG or more** or with **> 3% price impact**, the card offers a one-click **Use TWAP** shortcut that keeps your amount and switches to a streamed order.
 
-The executor fee and the most of it a miner may spend on network fees come from `lithosdex.orders` in
-your configuration. You can also set them for your own orders under **Settings**, with **Custom order
-fees**. See [Batching and orders](../configuration/batching.mdx#fees-on-orders-you-place) for both.
+### Public fallback and direct swaps
 
-**Lowering the executor fee can leave your order unfilled.** Miners skip orders paying less than their
-own minimum. The default is set to clear every miner running this client with its shipped settings.
+- **Optional public fallback.** Under **Swap settings → Advanced → Allow public fills after**, a single-pair protected order can opt into filling publicly if no Lithos block arrives within a chosen number of blocks (**Never** by default, or **Suggested**, **1 hour**, **6 hours** — where Suggested is ~3× the recent average Lithos block wait). Enabling it adds the 0.003 ERG public fee to the order box; unused fees return to you if the order fills in a Lithos block.
+- **Order-backed public swaps vs Direct mode.** Public swaps default to **order-backed** execution (`0.003 ERG` fee), filled automatically within seconds by fallback executors without colliding with other trades. If you enable **Execute public swaps directly** in Advanced settings, Protected swaps, Limit orders and TWAP are disabled and your transaction spends the pool box directly—saving the 0.003 ERG executor fee, but risking **no-fill contention** if another trade or a Lithos block spends the pool first.
 
-## Following an order
+## Coincidence of Wants (CoW)
 
-**Your orders** lists every outstanding order your wallet owns on the chosen pool, with one of the
-following statuses:
+When traders submit protected buy and sell orders on the same pair before a Lithos block, the settlement matches the overlapping volume **directly between traders** before touching any pool:
 
-| Status | What it means | Can you cancel? |
-|---|---|---|
-| **Placing** | The transaction that places it has not confirmed yet | Yes |
-| **Open** | On chain and waiting for a miner | Yes |
-| **Filling** | A transaction filling it is waiting to confirm | No |
-| **Cancelling** | Your cancel is waiting to confirm | No |
+- Both sides clear at the **previous block's liquidity-weighted midpoint** across eligible listed venues.
+- Crossed volume pays **0.30% per side** (0.15% to listed V2 pools on the pair + 0.15% to the rollup) and incurs **zero price impact**.
+- Only the leftover unmatched residual trades against AMM pools, and every order on the same side still receives one uniform average clearing rate.
 
-An open order marked **Waiting for price** cannot fill against the pool as it stands, because the
-pool's price is past your minimum. It fills if the price returns. Otherwise cancel it and place a new
-one at the current price.
+Quotes in the UI always show the **guaranteed output without assuming a CoW match**, so a CoW cross can only improve your fill.
 
-A filled order disappears from the list. What you received arrives in your node wallet.
+## Single-pair splits and atomic multi-hop routing
 
-## Cancelling an order
+You never need to manually pick between a direct swap and a multi-hop chain—the Swap card handles both automatically:
 
-Select **Cancel** next to the order under **Your orders**. The client sends a transaction that returns
-the order's funds to your wallet, including the executor fee.
+- **Single-pair split routing.** On a pair with multiple venues (for example, the V2 ERG/LIT hub, CL positions, and the V1 ERG/LIT hub), protected orders split across venues at equal marginal price. When splitting beats the best single pool, you receive the best single-pool output plus **65% of the extra saving** (20% goes to the rollup, 15% to V2 LPs). Single-pair splits pay **no routing fee**.
+- **Atomic multi-hop routing (2–4 hops).** When a pair has no direct V2 pool (such as `SigUSD → RSN`), or when splitting direct + multi-hop yields more net output after fees, the card plans a **chained order** across V2 full-range pools, CL positions, the V1 hub, ErgoDEX pools and MewFinance token/token pools. Every hop settles atomically inside **one Lithos block**, eliminating the risk of the price moving between manual swaps.
+- **Route dropdown & comparison.** Click **Route** on the swap card to inspect every hop, venue chip, share percentage, and the **You would receive** comparison showing the Lithos route next to one public swap and two separate public swaps (all net of execution fees). If two separate public swaps currently pay more than **5%** over the Lithos route, the card warns you while noting that nothing protects the price between them.
 
-:::note A miner may fill it first
-If a miner's fill confirms before your cancel, the order is filled and your cancel fails. You then have
-the result of the trade rather than your funds back. That trade still met your minimum.
+:::note Multi-hop routing fee and exit fee
+Multi-hop chained orders pay a **0.10%–0.40% routing fee** (scaling with how much of the route V2 pools fill) deducted from the final routed output—this is already subtracted from your quote. Cancelling or expiring a chained order **before hop 0 fills is free**; cancelling or expiring **mid-route after hop 0** pays a **0.022 ERG** exit fee to the rollup.
 :::
+
+## Partial limit orders
+
+Switch the card header to **Limit** to place an order that rests on chain until a Lithos block can clear it at or better than your target price:
+
+1. Enter **You sell** and set either your **target price** (with quick **Market**, **+1%**, **+2%**, **+5%**, **+10%** chips and an invert button) or **Minimum you receive**. The price chart displays your target line.
+2. Choose **Expires in** (1 day, 1 week, 30 days default, 90 days, or custom up to 365 days).
+3. Choose **Max fills** (1 for all-or-nothing, or 4 / 10 / 20 / up to 100 partial fills). Each fill must be at least `amount / maxFills` unless it clears the remainder.
+4. Choose **Min interval** (minimum blocks between partial fills, default `1`).
+
+**Upfront fee deposit & refunds.** A limit order locks one Lithos execution fee per possible fill (`maxFills`), because the contract enforces payment on each fill. If your order fills in fewer fills—for example in 1 fill instead of 10—**all unused fill fees return to your wallet automatically** on the final fill.
+
+## TWAP streams
+
+Switch the card header to **TWAP** to split a large order into equal chunks across Lithos blocks:
+
+- **Chunks:** choose `6`, `12`, `24` (default), `48` or custom (`1–720`).
+- **Min interval:** minimum blocks between chunk fills (`1`, `5`, `15`, `30`, or custom).
+- One chunk fills per eligible Lithos block, paying one Lithos execution fee per chunk.
+- TWAP orders are always **Protected** (no public fallback). Streaming reduces price impact on thin pools and lets opposing trades cross your chunks at the CoW midpoint.
+
+## Swap settings
+
+Select the sliders icon on the Swap card to adjust your defaults (a lavender dot marks when any setting differs from default):
+
+| Setting | Default | What it controls |
+|---|---|---|
+| **Slippage tolerance** | `0.5%` | Sets `minOutput = quote × (1 − slippage)` on swaps and TWAP chunks |
+| **Lithos fee** | `ERG` (`0.022 ERG`) | Switch to **LIT** (`0.010 ERG + ~0.010 ERG in LIT`, quoted with a 4% cushion) to save ~9% on protected swaps, limits and TWAP |
+| **Swap expiry** | `1 day` (`720` blocks) | After this height, the order cannot fill and anyone can return the funds to your wallet |
+| **Max price drop** *(Advanced)* | `2%` (`200 bps`) | Maximum allowed drop below the previous block's confirmed pool price (`maxDropBps`) |
+| **Allow public fills after** *(Advanced)* | `Never` (`0`) | Optional height after which a single-pair protected order may be filled in a normal block |
+| **Execute public swaps directly** *(Advanced)* | `Off` | Sends public swaps straight to the pool without an order box; disables Protected, Limit and TWAP |
+
+## Following, cancelling and refunding orders
+
+Your open and recent orders appear under **Your orders** on the Swap page (and as a live pill in the top bar while any order is active):
+
+- **Cancel** is available at any time before an order, limit, TWAP stream or chain finishes. Your remaining principal and unused execution fees return to your wallet (minus an ordinary network fee, plus 0.022 ERG if cancelling a mid-route chain after hop 0).
+- **Return funds** appears once an order passes its expiry height, returning all locked funds to your recipient address.
+- **Fill publicly** appears on a protected order that has passed its optional `publicFallbackHeight` during a normal block.
 
 ## Next steps
 
-- [Providing liquidity](./liquidity.mdx): depositing into a pool, and placing deposits and
-  redemptions as orders.
-- [Choosing a pool](./pools.mdx): the badges on other pools, and what the client checks.
-- [LithosDex overview](./overview.mdx): how the price and fees work.
+- [Fees, rebates and shares](./fees.mdx): exact numbers and worked examples for every fee in LithosDex V2.
+- [Pools and venues](./pools.mdx): how V2 pools, CL positions, ErgoDEX and Mew venues work together.
+- [Settlement architecture and MEV guarantees](./settlement.mdx): how the contracts enforce uniform clearing, direction locks and best execution.

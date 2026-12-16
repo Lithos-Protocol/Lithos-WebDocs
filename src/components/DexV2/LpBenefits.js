@@ -1,9 +1,11 @@
 /**
- * The LP Benefits modal on the pools page: how public fees protect liquidity, what LPs earn on top of
- * swap fees, and how CL presets use high public fees. Rates come from the settlement's parameters.
+ * The LP Benefits modal on the pools page: how dual-tier fees shield liquidity from toxic arbitrage,
+ * what LPs earn on top of swap fees, and how CL presets combine capital efficiency with high public
+ * protection. Rates come from the settlement's live parameters.
  */
 import React from 'react';
-import { Modal } from './ui';
+import Link from '@docusaurus/Link';
+import { Icon, Modal } from './ui';
 import { fmtBps, routingLpMaxBps } from './math';
 import s from './dexv2.module.css';
 
@@ -13,12 +15,12 @@ export default function LpBenefitsModal({ st, onClose }) {
     [
       'Arbitrage rebate',
       `${fmtBps(p.arbRebateBps)} of the arb surplus`,
-      'When a Lithos block closes a price gap. Split by the ERG value each pool moved.',
+      'When a Lithos block closes a price gap between venues. Split by the ERG value each pool moved.',
     ],
     [
       'Surplus share',
       `${fmtBps(p.routedLpBps)} of the saving`,
-      'When a route beats the best single pool. Paid to the V2 pools that filled it.',
+      'When a single-pair order is split across multiple venues for a better price than the best single pool. Paid to the V2 pools that filled it.',
     ],
     [
       'Crossing fee',
@@ -26,9 +28,9 @@ export default function LpBenefitsModal({ st, onClose }) {
       'When orders cross each other. Paid to the V2 pools on the pair. The orders fill each other, so pools earn it without their reserves moving: no impermanent loss.',
     ],
     [
-      'Routing fee',
+      'Multi-hop routing fee',
       `Up to ${fmtBps(routingLpMaxBps(p))} of output`,
-      `Trades routed through several pools pay ${fmtBps(p.chainLegacyTargetBps)} to ${fmtBps(p.chainAllV2TargetBps)}, more as V2 pools fill more of the route.`,
+      `Applies only to multi-hop chained trades across 2–4 pairs (single-pair swaps pay no routing fee). Traders pay ${fmtBps(p.chainLegacyTargetBps)} to ${fmtBps(p.chainAllV2TargetBps)} as V2 pools fill more of the route, and LPs on the route earn up to half of it.`,
     ],
   ];
   const clPresets = st.presets?.cl || [];
@@ -36,11 +38,14 @@ export default function LpBenefitsModal({ st, onClose }) {
   return (
     <Modal wide title="LP benefits" eyebrow="LithosDex V2" icon="shieldCheck" onClose={onClose}>
       <section className={s.benefitSec}>
-        <h3>Public fees keep bots out</h3>
+        <h3>Two fee tiers shield LPs from toxic arbitrage</h3>
         <p>
-          Outside Lithos blocks, anyone can swap at a pool's public fee. A bot profits only once the price has moved past
-          that fee, and the fee it pays goes to LPs. Lithos blocks refuse public swaps and settle trades at the protected
-          fee.
+          On standard AMMs, arbitrage bots pick off stale pool prices and extract value from LPs for minimal fees.
+          LithosDex V2 pools separate trading into a higher public fee for normal blocks and a lower protected fee for
+          Lithos blocks. Outside Lithos blocks, bots must overcome that higher public fee—blocking smaller toxic trades
+          and paying LPs substantially more when prices move sharply. Inside Lithos blocks, public swaps are disabled,
+          orders settle at the protected fee, and arbitrage profits are shared back with LPs instead of going to outside
+          bots.
         </p>
       </section>
 
@@ -63,9 +68,11 @@ export default function LpBenefitsModal({ st, onClose }) {
       <section className={s.benefitSec}>
         <h3>CL positions</h3>
         <p>
-          A concentrated position loses more to a stale price than a full-range pool. Its presets set a high public fee,
-          which keeps toxic arbitrage away: outside bots can trade only after the price moves past it. Lithos blocks
-          close smaller gaps at the protected fee and pay the rebate.
+          Concentrated liquidity focuses your capital into a chosen price range for much higher fee efficiency, but
+          tight ranges suffer heavy arbitrage losses on ordinary DEXs. On LithosDex V2, CL presets pair a high public
+          fee (up to 5%) with a low protected fee (0.30%–0.50%). Outside bots cannot profitably pick off small price
+          moves in normal blocks, while Lithos blocks close smaller gaps at the protected fee and rebate half the
+          arbitrage surplus directly to LPs.
         </p>
         {clPresets.length > 0 && (
           <dl className={s.benefitRows}>
@@ -79,8 +86,15 @@ export default function LpBenefitsModal({ st, onClose }) {
             ))}
           </dl>
         )}
-        <p className={s.benefitFoot}>Configure changes a position's fees at any time without withdrawing.</p>
+        <p className={s.benefitFoot}>Configure changes a position's fees and range at any time without withdrawing.</p>
       </section>
+
+      <div className={s.benefitDocRow}>
+        <Link to="/docs/lithosdex/liquidity" className={s.benefitDocLink} onClick={onClose}>
+          Read the LithosDex V2 liquidity guide
+          <Icon name="right" size={13} />
+        </Link>
+      </div>
     </Modal>
   );
 }

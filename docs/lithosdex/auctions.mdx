@@ -1,0 +1,58 @@
+---
+sidebar_position: 7
+sidebar_label: Rollup fee auctions
+tags:
+  - lithosdex
+description: How LithosDex V2 converts non-ERG rollup tokens into ERG through public Dutch auctions, pricing curves, and buying via UI or automated clients.
+---
+
+# Rollup fee auctions
+
+<span className="badge badge--info">Advanced</span>
+
+*For arbitrageurs, liquidity operators and curious users. Read [Fees, rebates and shares](./fees.mdx) first.*
+
+Lithos mining rollups distribute ERG to miners. Whenever a LithosDex V2 settlement batch earns rollup fees, arbitrage shares or routing shares in a **non-ERG token**, the settlement never sells that token inside the block (which could be manipulated by a malicious producer). Instead, it locks each owed token into a public **`LD2_FeeAuction`** box—a descending-price Dutch auction that anyone on Ergo can buy in any block, paying ERG directly into an ERG-only **rollup fee box**.
+
+## How the descending-price curve works
+
+Each auction box holds one token type, an opening ERG price, a start height, a halving interval, and a maximum number of halvings:
+
+- **One-block delay.** Buying starts from `startHeight + 1` (never in the same block that created the auction), so a block producer cannot open a cheap auction and immediately snipe it inside the same block.
+- **Piecewise linear halving.** Inside each halving interval, the required ERG price falls linearly from `P` to `P / 2`, then halves again in the next interval.
+- **Floor (price = 0).** After `maxHalvings` intervals, the required auction price reaches **0 ERG**: whoever returns the auction box's own ERG (`0.001–0.002 ERG`) into the rollup fee box takes (or burns) the tokens.
+- **No cancel, no refund.** Every buy sends the sum of all bought auctions' current prices plus their box ERG into one ERG-only rollup fee box tagged with the coordinating auction's ID.
+
+### Auction schedules
+
+The settlement logic assigns one of two schedules automatically based on the token:
+
+| Token class | Opening price | Halving interval | Halvings | Per-block step | Reaches floor |
+|---|---|---|---|---|---|
+| **Token on an ERG pair** (including LIT on `ERG/LIT` or `LIT/token` pairs) | **110%** of the best listed venue's quote for the whole amount | `15` blocks (~30 min) | `4` | `3.3%–6.7%` per block (typically clears in 2–4 blocks) | `60` blocks (~2 hours) |
+| **Any other token** (token/token pairs without an ERG venue, or no quote) | **1,000 ERG** | `10` blocks (~20 min) | `25` | `5.0%–9.1%` per block (a 0.05 ERG lot clears in ~143 blocks) | `250` blocks (~8.3 hours) |
+
+Because the opening price takes the **best** listed venue's quote, adding thin venues cannot drag the opening price down.
+
+## Buying auctions in the UI
+
+Open **LithosDex → Auctions** (`/dex/v2/auctions`):
+
+- Each card plots the auction's live halving curve, current height marker, current ERG price, estimated market value, **discount badge**, blocks to the next halving, and blocks until the floor.
+- Click **Buy** on one auction—or multi-select up to **16 auctions** to buy in a single atomic transaction (`POST /dex/v2/auctions/buy/check` and `POST /dex/v2/auctions/buy`).
+- Your net wallet spend is `totalPriceNanoErg + minerFeeNanoErg`, because each auction box supplies its own `boxNanoErg` back into the rollup fee box output.
+
+## Automated buyers in the Lithos client
+
+Lithos clients ship with automated auction buyers enabled by default so rollup tokens convert to ERG smoothly without manual intervention:
+
+1. **Candidate floor sweep:** producers sweep auctions at the 0-ERG floor for free inside their candidates, returning the boxes' ERG to the rollup.
+2. **In-batch external-order buys:** inside a Lithos block, a producer can buy auctions against V2 liquidity as an [external order](./settlement.mdx#external-orders-in-batches) with zero upfront capital.
+3. **In-candidate resales:** producers buy profitable auctions and resell them atomically through ErgoDEX or V1 pools in their candidates.
+4. **Mempool buyer (`LD2AuctionBuyer`):** runs in normal blocks (`lithosdex-v2.auctionBuyer.enabled = true`, checking every 10 seconds, default `minReturnPercent = 2`), buying auctions and reselling through ErgoDEX, V1 or V2 public swaps when profitable.
+
+## Next steps
+
+- [Miners and block producers](./miners.mdx): how rollup fee boxes merge into miner payouts.
+- [Settlement architecture and MEV guarantees](./settlement.mdx): how external orders and fee auctions interact inside batches.
+- API reference: [List V2 fee auctions](../lithosapi/list-ld-2-auctions.api.mdx), [Quote buying V2 fee auctions](../lithosapi/quote-ld-2-auction-buy.api.mdx), and [Buy V2 fee auctions](../lithosapi/buy-ld-2-auctions.api.mdx).

@@ -1,0 +1,100 @@
+---
+sidebar_position: 8
+sidebar_label: Settlement & MEV guarantees
+tags:
+  - lithosdex
+description: Deep technical reference for LithosDex V2's settlement singleton, 3-op Option B architecture, sandwich-resistance invariants, CoW midpoint math, chained orders, external orders and governance.
+---
+
+# Settlement architecture and MEV guarantees
+
+<span className="badge badge--warning">Expert</span>
+
+*For protocol engineers, auditors and advanced operators who want to understand every on-chain invariant, attack surface and design boundary of LithosDex V2.*
+
+LithosDex V2 separates **asset custody** from **settlement policy**:
+
+- **Pools are permanent and minimal.** Each full-range pool and CL position enforces only its own constant-product (or shifted) curve at its own fee tier, fee extraction, accounting, rent refresh, and the block-mode gate. No logic upgrade can steal LP principal.
+- **Settlement logic is upgradeable behind a 72-hour timelock.** Order filling, CoW crossing, routing, arbitrage rebates, rollup accounting, and LP bonuses live in the **settlement singleton** (`LD2_Settlement`), compiled into three compact operations (**Option B**).
+
+## Block-mode detection and the queue window
+
+Every V2 pool's public swap (`Op 0`) and every public order fallback verifies whether the current block is a **Lithos block**:
+
+1. It reads the live **emission box** (committing to up to 100 active lender keys) and the **settlement singleton's `R5` exclusion list** as data inputs. If the block's miner key is in the lender set and not excluded, public swaps are refused.
+2. **Queue window (5 lenders).** Because a producer could activate a newly queued lender inside the same block after public swaps read the old emission box, public swaps and public fallbacks also read up to the **next five activation queue boxes** (`CTX(5)`). If the miner matches any of those five queued keys, public swaps are refused as well.
+
+Inside a Lithos block, pools trade **only** through their settlement leg alongside a transaction that spends the settlement singleton.
+
+## The settlement singleton (`LD2_Settlement`)
+
+One singleton NFT box pinned by every V2 pool carries:
+
+- **`R4` — 18 governance parameters** (arb rebate, routed split, CoW LP & rollup fees, execution fee floors, `LD2_BuyLit` share & price guard, minimum `ERG/LIT` depth, legacy no-gap floor, minimum CoW share, best-execution tolerance, and chain routing fee bounds `R4(16)`–`R4(17)`).
+- **`R5` — Exclusion list** of lender script hashes (always preserved as a typed list on every vote so pools never fail reading it).
+- **`R6` — Six venue script hashes** in order: `0` V2 full-range, `1` V2 CL, `2` ErgoDEX ERG/token, `3` ErgoDEX token/token, `4` V1 ERG/LIT hub, `5` Mew token/token.
+- **`R7` — Three 32-byte operation hashes** (96 bytes, or 136 bytes while a vote is pending), dispatched by `CTX(63)`:
+  - **Op `0` — Initialization (~2.9 KB):** first spend in a Lithos block. Trades nothing; proves every listed venue box existed in the previous block's UTXO set in one combined AVL+ membership proof, verifies each venue's layout/orientation/swap validity, and commits to the block's venue list hash. Refuses orders, streams, chains, surplus boxes, `LD2_BuyLit`, fee boxes and fee auctions.
+  - **Op `1` — Plain batch (~8.8 KB):** settles single-pair orders, TWAP chunks, partial limits, CoW, splits, arb, external orders and `LD2_BuyLit`. Refuses chain/surplus inputs and off-pair legs, saving ~100+ KB across a busy 16-batch block.
+  - **Op `2` — Chain batch (~13.7 KB):** adds multi-hop `LD2_ChainOrder` progression, `LD2_ChainSurplus` handling, and deposit-only off-pair V2 legs.
+
+## How sandwich attacks and MEV are blocked on chain
+
+A block producer builds the entire Lithos block, so the contracts—not trust in the producer—must prevent sandwiching and price extraction. Seven on-chain invariants work together:
+
+1. **No public swaps in Lithos blocks.** The producer cannot front-run a protected order with a public swap before initializing the settlement.
+2. **Confirmed previous-block state.** Initialization proves every venue box from the previous block's UTXO set. Any pool modified earlier in the block no longer matches its listed state and sits out the rest of the block.
+3. **Uniform clearing price per side.** Inside a batch, every order selling X receives the exact same output-per-input rate, and every order selling Y receives one uniform rate.
+4. **Per-pair direction lock.** The singleton tracks the net residual direction taken by each pair across batches in the block. A later batch carrying orders (or a routed external order) **cannot reverse the pair's residual direction**, blocking multi-batch "buy before victim, sell back after" sandwiches.
+5. **Anchored `maxDropBps` floor.** On top of `minOutput`, every order enforces that its clearing price is no worse than the previous block's confirmed venue quote minus `maxDropBps` (default `200 bps` / 2%).
+6. **Best execution on routed residuals.** After a routed batch, every venue leg that took input must finish with a fee-inclusive marginal rate no worse than any other usable listed venue on the pair (within the 10 bps rounding tolerance in `R4(10)`). At most one slot-0 venue (kinds 2–4) fits per transaction; Mew (kind 5) and all V2 venues coexist freely.
+7. **No-gap check & routed/arb separation.**
+   - **Routed batches carry no arb:** when a batch has an order residual to route, no leg may output the residual's input currency. Arbitrage runs in separate zero-residual batches that pay the 50/50 rebate.
+   - **No-gap post-check:** after every batch, every traded V2 pool must sit inside the no-arbitrage band of every listed venue on the pair (excluding external pools below 10% of the traded V2 pool's real X unless they participated as legs). Emptied CL positions stay bound on the side they were pushed toward, preventing a producer from dumping surplus into a privately owned off-market CL box.
+   - **Exact floored leg outputs:** every V2, ErgoDEX, V1 hub and Mew leg must pay its exact floored curve output (and a CL leg that empties a position must take the least input that empties it), stopping producers from under-extracting to leave surplus inside a pool they own.
+
+## CoW midpoint pricing
+
+When buy and sell orders cross in a batch, the clearing rate is the **previous-block weighted midpoint** across eligible listed venues on the pair:
+
+- Each eligible venue must hold both sides in range at the previous block and charge a protected fee **≤ 1% (100 bps)** (so high-fee stale venues cannot pull the midpoint).
+- Each venue is weighted by **the X value of its smaller real side**—never a CL position's virtual/shifted reserves, and never real X alone. That prevents a tiny dust CL position with huge virtual offsets or an extreme price from distorting the midpoint.
+- Only V2 venues take CoW LP deposits (requiring at least **10%** of both currencies' eligible reserves, parameter `R4(9)`, bounding CoW legs to at most 10 per batch). Shares of venues that cannot take deposits go to the rollup.
+
+## Multi-hop chained orders (`LD2_ChainOrder` & `LD2_ChainSurplus`)
+
+A chained order carries a trader-signed path of **2–4 hops (3–5 distinct assets, no loops)** in `R9`, the current hop's pair in `R7`, and one flat list of every required venue across the direct pair and all hops in `R5`.
+
+- **Hop-by-hop execution:** each hop joins its pair's normal settlement batch (crossing CoW, routing residual, recording advances and a low-biased holdback estimate for V2 pools along the path). No execution fee is charged before the last hop.
+- **Final hop accounting:** charges one routing fee on `(F + v(holdbacks) + v(advances)) × meanRoutedFraction`: **10 bps** (`R4(16)`) at 0% V2 share rising linearly to **40 bps** (`R4(17)`) at 100% V2 share. The rollup receives at least 10 bps first; V2 pools on the route receive the remainder up to 42%–50% of the fee (split by ERG value moved), paid via **deposit-only off-pair V2 legs** in the final batch or deferred into a **`LD2_ChainSurplus`** box (releasing pools first, rollup last; 720-block timeout).
+- **Atomic scheduling & exit fee:** the default client runs hops in topological order inside one block and **rolls back any chain that cannot finish in-block**. Cancelling or expiring a fresh hop-0 chain is free; cancelling or expiring after hop 0 pays a **0.022 ERG exit fee** into a tagged rollup fee box (closing fee-free mid-route exits).
+
+## External orders in batches
+
+Any batch may declare one one-sided external order amount in `CTX(11)`, funded by non-venue boxes spent in the same transaction—including **rollup fee auctions**, **SigmaFi** (`LotAuction`, `DutchAuctionVault`, `SaleOrder`), **Machina** (`Limit`, `Grid`, `TokenGrid`), the **SigmaUSD bank**, **ErgoDEX CL positions**, or **V1 `LIT/X` pools**.
+
+- External orders obey every batch rule (uniform clearing, CoW midpoint, direction lock, best execution, no-gap) and pay the **0.022 ERG** execution fee.
+- Under the default Lithos client, net profit after source payouts and the execution fee splits **50% to moved V2 legs / 50% to the rollup** (all to the rollup if no V2 leg moved), and external orders are dropped before any customer order if they conflict with customer floors.
+
+## Governance and permanent invariants
+
+Upgrades to `LD2_Settlement` (parameters `R4`, venue types `R6`, or operation hashes `R7`) require **3 of the 5 emission-config vote tokens**:
+
+- **72-hour timelock (2,160 blocks):** a first vote records the pending change's hash and height in `R7`; a second vote at least 2,160 blocks later enacts that exact change. This gives traders time to cancel orders and fee boxes time to settle before new logic takes effect. There is no emergency pause that bypasses the delay.
+- **Exclusion list (`R5`) changes are immediate**, allowing fast response if a non-Lithos mining pool's key is enrolled as a lender.
+- **Permanent pool guarantees:** even a compromised 3-of-5 settlement logic vote **cannot break pool curves, steal LP principal, change immutable full-range fee policies, or disable user cancellations/refunds on orders, streams or chains**.
+
+## Known accepted boundaries
+
+LithosDex V2 documents its residual trade-offs openly rather than hiding them:
+
+- **Two separate plain orders instead of a chain:** a trader who manually submits two single-pair orders across two Lithos blocks avoids the 10–40 bps chain routing fee, at the cost of waiting an extra Lithos block, signing twice, and bearing price risk between hops.
+- **Producer-owned CL exit:** a producer who pre-positions its own CL box a block ahead can route a victim into it up to `maxDropBps` (2% default). The direction lock closes all order-based sandwich exits.
+- **Unlisted external venues:** gaps against venues not listed in the block's venue roster remain outside the no-gap check until governance adds those venue types or operators configure them.
+- **Non-default producer stalling a chain:** a malicious producer could stall a chained order mid-route; the trader retains every intermediate leg's minimum (and after expiry anyone refunds the intermediate asset, minus the 0.022 ERG exit fee after hop 0).
+
+## Next steps
+
+- [Miners and block producers](./miners.mdx): how the client builds candidates, manages the arb stake and earns rollup + LIT income.
+- [Fees, rebates and shares](./fees.mdx): complete summary of all 18 parameters and fee streams.
+- [Rollup fee auctions](./auctions.mdx): exact auction rules and buyers.

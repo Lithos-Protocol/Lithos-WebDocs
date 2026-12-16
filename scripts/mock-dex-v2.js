@@ -449,6 +449,8 @@ function createInitialState() {
   const wallet = {
     primaryAddress: '9fMockLithosDexV2WalletAddress7q8k3p5r9t2w4x6y',
     nanoErgs: toRaw(1204.52, 'ERG'),
+    utxoCount: 46,
+    consolidationPending: false,
     reservedBoxes: 2,
     reservedNanoErgs: toRaw(0.52, 'ERG'),
     tokens: {
@@ -1324,6 +1326,7 @@ function mineBlock(forceLithos = null) {
   state.height += 1;
   state.lastBlockTs = Date.now();
   const isLithos = forceLithos !== null ? !!forceLithos : state.height % 3 === 0;
+  if (state.wallet.consolidationPending) state.wallet.consolidationPending = false;
 
   // Confirm any MEMPOOL activity entries
   for (const list of Object.values(state.activityByPool)) {
@@ -1743,6 +1746,108 @@ async function handle(req, url) {
       return [200, arb()];
     }
   }
+  if (method === 'POST' && (path === '/wallet/consolidate/check' || path === '/wallet/consolidate')) {
+    checkAuth(req);
+    const body = await readJsonBody(req);
+    const send = path === '/wallet/consolidate';
+    const rawTarget = body?.targetUtxos;
+    if (rawTarget !== undefined && rawTarget !== null && (!Number.isInteger(rawTarget) || rawTarget < 1)) {
+      throw httpErr(400, 'targetUtxos must be a positive integer');
+    }
+    const targetUtxos = rawTarget ?? 32;
+    const w = state.wallet;
+    const maxInputs = 75;
+    const heldTokens = Object.entries(w.tokens)
+      .filter(([, amt]) => amt > 0n)
+      .map(([tokenId, amt]) => {
+        const m = TOKEN_META[tokenId] ?? NFT_META[tokenId] ?? { name: tokenId.slice(0, 8), ticker: tokenId.slice(0, 6), decimals: 0, verified: false };
+        return { tokenId, amount: String(amt), name: m.name, ticker: m.ticker, decimals: m.decimals, verified: !!m.verified };
+      });
+    const buildCheck = () => {
+      if (w.consolidationPending) {
+        return {
+          outcome: 'awaiting-reconciliation',
+          targetUtxos,
+          boxesNow: 0,
+          eligibleBoxes: 0,
+          boxesMerged: 0,
+          boxesCreated: 0,
+          boxesAfter: 0,
+          nanoErgs: '0',
+          tokens: [],
+          minerFeeNanoErgs: '0',
+          reemissionNanoErgs: '0',
+          blocksUntilRent: null,
+        };
+      }
+      const boxesNow = Math.max(1, w.utxoCount ?? 46);
+      const eligibleBoxes = Math.max(0, boxesNow - (w.reservedBoxes || 0));
+      const boxesCreated = Math.max(1, Math.ceil(heldTokens.length / 50));
+      const excess = boxesNow - targetUtxos;
+      if (excess <= 0 || eligibleBoxes < 2) {
+        return {
+          outcome: 'no-work',
+          targetUtxos,
+          boxesNow,
+          eligibleBoxes,
+          boxesMerged: 0,
+          boxesCreated: 0,
+          boxesAfter: boxesNow,
+          nanoErgs: '0',
+          tokens: [],
+          minerFeeNanoErgs: '0',
+          reemissionNanoErgs: '0',
+          blocksUntilRent: eligibleBoxes > 0 ? 184_200 : null,
+        };
+      }
+      const needed = excess + boxesCreated;
+      const boxesMerged = Math.min(maxInputs, eligibleBoxes, Math.max(2, needed));
+      if (boxesMerged <= boxesCreated) {
+        return {
+          outcome: 'no-work',
+          targetUtxos,
+          boxesNow,
+          eligibleBoxes,
+          boxesMerged: 0,
+          boxesCreated: 0,
+          boxesAfter: boxesNow,
+          nanoErgs: '0',
+          tokens: [],
+          minerFeeNanoErgs: '0',
+          reemissionNanoErgs: '0',
+          blocksUntilRent: 184_200,
+        };
+      }
+      const boxesAfter = boxesNow - boxesMerged + boxesCreated;
+      const mergedErg = (w.nanoErgs * BigInt(boxesMerged)) / BigInt(Math.max(1, eligibleBoxes));
+      return {
+        outcome: 'eligible',
+        targetUtxos,
+        boxesNow,
+        eligibleBoxes,
+        boxesMerged,
+        boxesCreated,
+        boxesAfter,
+        nanoErgs: String(mergedErg > MIN_FEE ? mergedErg : MIN_FEE * 2n),
+        tokens: heldTokens.slice(0, Math.min(heldTokens.length, boxesMerged)),
+        minerFeeNanoErgs: String(MIN_FEE),
+        reemissionNanoErgs: '0',
+        blocksUntilRent: 184_200,
+      };
+    };
+    const check = buildCheck();
+    if (!send) return [200, check];
+    if (check.outcome === 'awaiting-reconciliation') {
+      throw httpErr(503, 'An earlier consolidation is not confirmed yet');
+    }
+    if (check.outcome !== 'eligible') {
+      throw httpErr(422, 'Nothing to merge at this target');
+    }
+    w.utxoCount = check.boxesAfter;
+    w.nanoErgs = w.nanoErgs > MIN_FEE ? w.nanoErgs - MIN_FEE : w.nanoErgs;
+    w.consolidationPending = true;
+    return [200, { txId: nextHex('consolidate'), outcome: 'accepted', check }];
+  }
   if (method === 'POST' && path === '/dex/provisions/nft') {
     const body = await readJsonBody(req);
     return [200, { nfts: (body.tokenIds || []).map((tokenId) =>
@@ -1784,6 +1889,90 @@ async function handle(req, url) {
         executionHeight: state.height,
         truncated: false,
         pools: state.pools.map(serializePool),
+      },
+    ];
+  }
+
+  // ── GET /dex/v2/market ──────────────────────────────────────────────
+  if (method === 'GET' && path === '/dex/v2/market') {
+    const a = normAsset(q.get('tokenA'));
+    const b = normAsset(q.get('tokenB'));
+    if (!a || !b) throw httpErr(400, 'tokenA and tokenB are required');
+    if (a === b) throw httpErr(400, 'tokenA and tokenB must differ');
+
+    const mkExt = (source, kind, tag, tokX, tokY, amtX, amtY, feeBps) => {
+      const mX = TOKEN_META[tokX];
+      const mY = TOKEN_META[tokY];
+      const ergSide = tokX === 'ERG' ? amtX : tokY === 'ERG' ? amtY : mX?.usd ? (amtX * mX.usd) / ERG_USD : 0;
+      return {
+        source,
+        kind,
+        poolId: detHex(`ext-pool:${tag}`),
+        boxId: detHex(`ext-box:${tag}:${state.height}`),
+        tokX,
+        tokY,
+        resX: toRaw(amtX, tokX),
+        resY: toRaw(amtY, tokY),
+        feeBps,
+        depthNano: ergSide > 0 ? toRaw(ergSide * 2, 'ERG') : null,
+      };
+    };
+    const EXT_POOLS = [
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-rsn-100', 'ERG', IDS.RSN, 234_985, (234_985 * ERG_USD) / 0.042, 100),
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-rsn-30', 'ERG', IDS.RSN, 4_341, (4_341 * ERG_USD) / 0.0425, 30),
+      // Deliberate dust outlier at 100x price to exercise depthErg weighting
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-rsn-dust', 'ERG', IDS.RSN, 0.001, ((0.001 * ERG_USD) / 0.042) * 100, 30),
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-sigusd', 'ERG', IDS.SIGUSD, 163_030, 163_030 * ERG_USD, 50),
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-rsbtc', 'ERG', IDS.RSBTC, 46_470, (46_470 * ERG_USD) / 97500, 100),
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-pai', 'ERG', IDS.PAI, 14_504, (14_504 * ERG_USD) / 0.0094, 30),
+      mkExt('ergodex', 'ergodex-n2t', 'ed:erg-spf', 'ERG', IDS.SPF, 7_238, (7_238 * ERG_USD) / 0.00062, 30),
+      mkExt('mew', 'mew-t2t', 'mew:rsn-spf', IDS.RSN, IDS.SPF, 12_500, (12_500 * 0.042) / 0.00062, 30),
+      mkExt('ergodex', 'ergodex-t2t', 'ed:rsn-spf', IDS.RSN, IDS.SPF, 6_000, (6_000 * 0.042) / 0.000625, 30),
+    ];
+
+    const decA = TOKEN_META[a]?.decimals ?? 0;
+    const decB = TOKEN_META[b]?.decimals ?? 0;
+    const matches = EXT_POOLS.filter((p) => (p.tokX === a && p.tokY === b) || (p.tokX === b && p.tokY === a))
+      .map((p) => {
+        const aIsX = p.tokX === a;
+        const reserveA = aIsX ? p.resX : p.resY;
+        const reserveB = aIsX ? p.resY : p.resX;
+        const priceNum =
+          reserveA > 0n ? (Number(reserveB) / Number(reserveA)) * 10 ** (decA - decB) : null;
+        return {
+          source: p.source,
+          kind: p.kind,
+          poolId: p.poolId,
+          boxId: p.boxId,
+          reserveA: String(reserveA),
+          reserveB: String(reserveB),
+          feeBps: p.feeBps,
+          price: priceNum != null ? String(Number(priceNum.toPrecision(12))) : null,
+          depthErg: p.depthNano != null ? String(p.depthNano) : null,
+          _depth: p.depthNano ?? -1n,
+          _resA: reserveA,
+        };
+      })
+      .sort((x, y) => (y._depth > x._depth ? 1 : y._depth < x._depth ? -1 : y._resA > x._resA ? 1 : -1))
+      .slice(0, 16)
+      .map(({ _depth, _resA, ...rest }) => rest);
+
+    const metaOf = (id) => {
+      const m = TOKEN_META[id];
+      return m
+        ? { tokenId: id, ticker: m.ticker, name: m.name, decimals: m.decimals, verified: !!m.verified }
+        : { tokenId: id, ticker: id.slice(0, 6), name: id.slice(0, 8), decimals: 0, verified: false };
+    };
+    return [
+      200,
+      {
+        tokenA: a,
+        tokenB: b,
+        tokenAMeta: metaOf(a),
+        tokenBMeta: metaOf(b),
+        ergoDexHeight: state.height,
+        complete: true,
+        pools: matches,
       },
     ];
   }

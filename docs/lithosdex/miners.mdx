@@ -1,0 +1,80 @@
+---
+sidebar_position: 9
+sidebar_label: Miners & block producers
+tags:
+  - lithosdex
+description: How Lithos miners and block producers earn from LithosDex V2, how LD2_BuyLit and the arb stake work, and candidate configuration defaults.
+---
+
+# Miners and block producers
+
+<span className="badge badge--info">Advanced</span>
+
+*For Lithos miners and node operators. Assumes familiarity with [Lithos rollups](../tutorial-basics/rollups.mdx) and [Candidate building](../tutorial-basics/candidate-building.mdx).*
+
+Every Lithos miner benefits from LithosDex V2 automatically: settlement revenue flows straight into the block's **Holding** payout alongside the block subsidy, and the block producer earns personal LIT rewards for assembling settlements—all enabled by default in the Lithos client.
+
+## Two ways miners earn from LithosDex V2
+
+### 1. Shared rollup income (every miner in the block's payout)
+
+All miners who submit valid NISPs for a Lithos block share the ERG collected in that block's **rollup fee boxes**, divided by NISP score alongside the block subsidy:
+
+- **CoW rollup fee:** `0.15%` per side of all crossed order volume.
+- **Lithos execution fees:** `0.012 ERG` of every ERG-only order and external order; `0.010 ERG` of every LIT-tier order.
+- **Arbitrage rebate:** `50%` of in-block arbitrage surplus across V2, V1, ErgoDEX and Mew venues.
+- **Single-pair routed savings:** `20%` of multi-venue routed savings (plus the LP `15%` when no V2 pool was on the route).
+- **Multi-hop chain routing fees:** at least `0.10%` of routed output first, and always at least `50%` of the total `0.10%–0.40%` routing fee.
+- **Chain exit fees:** `0.022 ERG` from any chained order cancelled or expired after hop 0.
+- **External-order profit share:** `50%` of net profit from external order batches (under the default client).
+- **Rollup fee auctions:** non-ERG tokens owed to the rollup are auctioned publicly for ERG, paying directly into ERG-only rollup fee boxes.
+
+### 2. Personal producer reward in LIT (`LD2_BuyLit`)
+
+To reward block producers for the compute and block space spent assembling V2 settlements—and to create steady organic LIT buying—the producer personally earns roughly **0.010 ERG worth of LIT** for every protected order, stream chunk, limit fill, external order, and chained order (per slot-0 tier) settled in its block:
+
+- **LIT-tier orders:** pay their LIT execution fee directly to the producer in the batch.
+- **ERG-only orders & external orders:** carve **0.010 ERG** out of the 0.022 ERG fee into a **`LD2_BuyLit`** box carrying the producer's script. Inside an `ERG/LIT` batch (in the same block or a later Lithos block), `LD2_BuyLit` boxes settle as ERG sellers at the batch's clearing rate (within 5% of the best previous-block `ERG/LIT` quote), delivering one consolidated LIT payout output per producer.
+
+## The arb stake: funding settlements without wallet races
+
+Every V2 settlement chain needs a small ERG producer input under the producer's P2PK key (the hash in Holding `R8`) to fund batch boxes and reserve margin. Funding that input from the ordinary node wallet can fail when the mempool or another candidate source spends the same wallet box.
+
+LithosDex V2 solves this by funding settlements directly off the isolated **arb stake** at your arb address (outside the node wallet, so nothing else spends it):
+
+1. **In-block split.** The settlement chain starts with a fee-less split transaction that spends the arb stake (plus up to 4 waiting top-ups / swept boxes ≥ `0.001 ERG`), creating the producer reserve at your P2PK and handing the remaining stake onward so arb cycles in the same block continue seamlessly beside the settlement.
+2. **Fee-less change sweep.** When the stake funded the chain, the chain finishes with one fee-less sweep transaction returning leftover producer change (`≥ 0.001 ERG`) directly back to your arb address (and any LIT to your producer address). The next split folds swept boxes back into the stake automatically, so the stake loses only the few milliERG the rollup boxes actually consume.
+3. **Automatic refill.** Every 10 minutes while arbitrage is enabled and a stake box exists at the arb address, if the stake drops below **90%** of `stakeNanoErg`, the client tops it back up from the node wallet (at least `0.1 ERG`, while keeping at least `stakeNanoErg` spendable in the wallet). Refills run regardless of `autoReserve`; `autoReserve` controls only sending an initial stake to an empty arb address.
+4. **Safe wallet fallback.** Whenever the stake cannot fund the split (for example if arbitrage is paused or the stake is too small), the client falls back to the node wallet while explicitly excluding boxes spent by the mempool or the current candidate basis (`avoidIds`).
+
+You can view your arb stake, reclaim it, resume it, and consolidate fragmented wallet UTXOs on the [Wallet page](../operations/wallet-page.mdx).
+
+## Candidate pipeline and performance safeguards
+
+Settlement building runs off Stratum and timed submission dispatchers so block templates stay responsive:
+
+- **Parent-tracked snapshots:** the client tracks the parent by height and header ID, verifies ordered AVL+ UTXO membership proofs against the parent state root before signing, and isolates pinned market boxes from public script traffic.
+- **Bounded order scans:** if a script group overflows its tracked window, indexed discovery scans at most **2,000 boxes per block** (the 1,600 newest plus a rotating 400-box historical slice down to offset 20,000), pre-filtering spam before decoding and keeping earlier pages if a later page fails.
+- **Package budget & deadline protection:** `CandidateBuilder` forwards its exact remaining package byte budget into `LD2ArbSource`, caps settlements at **16 batches** and **32 venues** per block, caps finishing chains at 4 per batch (using `LD2_ChainSurplus` when needed), and at the build deadline commits every finished batch up to the last point where no chain is mid-hop.
+- **V1 hub coexistence:** in Lithos blocks, V1 `LithosDexBatcher` runs *after* `ArbStage` (`RequestPostArbTxs`) so V1 swaps never invalidate a listed V1 hub box ahead of V2 settlement.
+
+## Default client settings
+
+Most V2 mining and maintenance jobs are **on by default**:
+
+| Setting | Default | What it controls |
+|---|---|---|
+| `lithosdex-v2.client.enabled` | `true` | Enables V2 API routes and client execution |
+| `stratum.candidate.sources.lithosdexV2Flush.enabled` | `true` | Flushes V2 full-range pool fees fee-free inside mined blocks |
+| `lithosdex-v2.settlement.legacyVenues` | 15 mainnet ErgoDEX ERG/token pools | Curated deep ErgoDEX pools (≥ 5,000 ERG/side, verified tokens, one per pair); set a testnet list when running on testnet |
+| `lithosdex-v2.fallbackExecutor.enabled` | `true` (`5s` + event wake-up) | Fills order-backed public swaps and past-fallback orders in normal blocks |
+| `lithosdex-v2.auctionBuyer.enabled` | `true` (`10s`, min 2% return) | Buys profitable rollup fee auctions in normal blocks |
+| `lithosdex-v2.maintenance.advanceCreations` | `true` | Advances stranded V2 pool-creation stages permissionlessly |
+| `lithosdex-v2.maintenance.refreshProvisions` | `true` | Renews your own full-range provisions past 788,400 blocks |
+| `wallet.consolidation.enabled` | Periodic pass | Automatic UTXO consolidation; manual on-demand consolidation is always available on the **Wallet** page (`POST /wallet/consolidate`) |
+
+## Next steps
+
+- [Settlement architecture and MEV guarantees](./settlement.mdx): full contract invariants and governance rules.
+- [Checking your wallet](../operations/wallet-page.mdx): managing your arb stake, lending rewards and UTXO consolidation.
+- [Batching and orders](../configuration/batching.mdx) and [Wallet and consolidation](../configuration/wallet.mdx): configuration references.

@@ -1,131 +1,123 @@
 ---
-sidebar_position: 3
+sidebar_position: 5
+sidebar_label: Providing liquidity
 tags:
   - lithosdex
-description: Depositing into a LithosDex pool, the two ways a position earns, checking a provision NFT, and closing a position without losing fees.
+description: Providing full-range and concentrated liquidity on LithosDex V2, LP benefits, fee presets, guardrails, risk analytics, and position lookups.
 ---
 
 # Providing liquidity
 
 <span className="badge badge--info">Advanced</span>
 
-*Assumes you know what an automated market maker is and what price movement does to a liquidity position. Read the [LithosDex overview](./overview.mdx) first.*
+*Assumes you understand how an AMM works and how price movement affects a liquidity position (impermanent loss / LVR). Read [Pools and venues](./pools.mdx) and [Fees, rebates and shares](./fees.mdx) first.*
 
-Liquidity providers own a LithosDex pool's reserves and earn the fees every swap pays. This page covers
-opening a position, the two ways it earns, claiming those earnings, and closing it again. It applies to
-every pool, ERG:LIT included. How to place orders in general is in [Trading with orders](./orders.mdx).
+LithosDex V2 supports two ways to provide liquidity: shared **full-range pools** (passive, always in range) and single-owner **concentrated-liquidity (CL) positions** (focused in a chosen price band with adjustable fees and range). Both earn swap fees plus LithosDex V2's extra LP revenue streams, while higher public fees shield your capital from toxic arbitrage in normal blocks.
 
-## What a position is
+## How V2 protects and pays LPs
 
-A position on LithosDex is a **provision**: a box of its own on Ergo that records how many **shares**
-of one pool you own. It holds none of the pool's assets, only a 0.6 ERG floor. The assets you deposited
-sit in the pool, and your shares say how much of them is yours.
+On standard AMMs, arbitrage bots continuously pick off stale pool prices for minimal fees—known as **loss-versus-rebalancing (LVR)**. LithosDex V2 counters this in four ways:
 
-Each provision comes with an **owner NFT**, a token minted for that provision alone and sent to your
-wallet. Claiming the provision's fees and closing it both require the NFT as an input.
+1. **Dual-tier fees.** Every V2 pool sets a higher **public fee** in normal blocks and a lower **protected fee** in Lithos blocks. Outside Lithos blocks, bots must overcome the higher public fee—blocking small toxic trades and paying LPs substantially more on sharp moves. Inside Lithos blocks, public swaps are refused and trades clear at the protected fee.
+2. **50% arbitrage rebate.** When a Lithos block closes a price gap between venues at the protected fee, **50% of the arbitrage surplus** is paid directly back to the V2 pools that moved, weighted by ERG value traded.
+3. **Zero-IL CoW crossing fees.** When opposing orders cross in a Lithos block, eligible V2 pools on the pair (protected fee ≤ 1% and ≥ 10% share of eligible reserves) earn **0.15% per side** without their reserves moving at all.
+4. **Routing shares.** V2 pools earn **15%** of single-pair split savings, up to **0.20%** of output on multi-hop chained orders that route through them, and (under the default client) **50%** of net external-order profit.
+
+These benefits apply **only to LithosDex V2 pools and CL positions** (V1, ErgoDEX and Mew pools cannot receive settlement deposits).
+
+## Full-range provisions
+
+A full-range position is a **provision box** recording your share of a pool's reserves, paired with a bearer **owner NFT** sent to your wallet.
 
 :::danger The owner NFT is the position
-Whoever holds the NFT owns the provision, its fees and its share of the reserves. Sending the NFT to
-another address hands all of that over. Losing it loses the position, and nothing can recover it.
+Whoever holds the owner NFT controls the provision, its share of pool reserves, and its uncollected vault fees. Sending the NFT transfers the entire position; losing it makes the position unrecoverable.
 :::
 
-## Opening a position
+### Depositing, resizing, flushing and claiming
 
-A deposit adds both sides of the pool at its current ratio. To deposit from the web interface, follow
-these steps:
+Open any full-range pool under **Pools** (or manage existing positions under **Positions**):
 
-1. Open **LithosDex**, choose the pool in the header, then open the **Liquidity** tab.
-2. Under **Add liquidity**, enter one side. The interface fills in the other side at the current
-   price. On pools other than ERG:LIT, it does so while **Balanced** is ticked.
-3. Check the quote, including the shares you receive and, for an order, the fewest shares it accepts.
-4. On an unverified pool, tick **I understand this pool is not on the verified list**.
-5. Select the deposit button. With **Use orders** on, it places a deposit order. With it off, it sends
-   the deposit directly.
+- **Add liquidity (`deposit`).** Enter an amount on one side; the UI pairs the other side at the pool's current ratio and previews your shares via `POST /dex/v2/hub/deposit/check`.
+- **Resize (`resize`).** Scale an existing provision up or down (e.g. `25%` to `500%`) in place—any accrued fees in the vault are automatically claimed during a resize.
+- **Compounding vs paid-out fees.** On the canonical ERG/LIT hub, protected swaps compound **0.30%** directly into reserves (raising every share's value) and set aside **0.15%** as paid-out fees; public swaps compound **0.80%** and set aside **0.20%**. Income beyond swap fees (rebates, CoW, routing shares) is **50% compounded / 50% paid out** by default.
+- **Flush and claim.** Paid-out fees accumulate inside the pool box until a **flush** (permissionless, run automatically by Lithos miners in mined blocks or triggered manually on the pool's **Flush** tab) moves them to the pool's **fee vault**. Select **Claim** on your provision to sweep your share from the vault without closing your position.
 
-The deposit also funds the new provision box with 0.6 ERG, which comes back to you when you close it.
-If the pool moves before your deposit lands, whatever does not match the new ratio is returned rather
-than traded.
+### Redeeming and last-provision deletion
 
-As an order, a deposit carries a minimum number of shares. It protects you from a pool someone moved in
-the same block: a deposit that would buy fewer shares than your minimum does not fill.
+Redeeming burns your owner NFT and returns your proportional reserves.
 
-## How a position earns
+- **Normal redemption:** claim any vault fees first (or let the UI warn you before closing). While other provisions remain open, live supply stays at least 1,000,000 of the `10^12` genesis shares.
+- **Last-provision deletion:** when your provision is the **only remaining provision** on a full-range pool (including the ERG/LIT hub), redeeming it **closes and deletes the pool and its fee vault**, burns the pool NFT, vault NFT, provision supply and owner NFT, and returns **all remaining reserves, fees and rent buffers** to your wallet—leaving nothing stranded behind. The UI marks this state with a **Sole LP** tag (`closesPool: true`).
 
-Each swap pays two fees to providers, and they reach you in different ways. The rates below are
-ERG:LIT's. Every other pool sets its own, shown on its **About this pool** card:
+## Concentrated liquidity (CL) positions
 
-| Fee | Share of each swap | How you receive it |
-|---|---|---|
-| Pool fee | 0.15% | It stays in the reserves, so each of your shares is worth more when you close |
-| Permanent fee | 0.15% | It is set aside and claimed separately, without closing the position |
+Each CL position is an independent single-owner pool using a **shifted constant-product curve** `(realX + virtualX) × (realY + virtualY) = k`. The virtual offsets define your active price range `[pMin, pMax]`:
 
-**Permanent fees are kept apart from the reserves**, so price movement in the pool does not touch
-them. What your shares are worth in the reserves does move with the price, as in any automated market
-maker. The permanent fees you have earned do not.
+- Inside `[pMin, pMax]`, your capital acts with a depth multiplier of approximately `1 / (√(√(pMax / pMin)) − 1)` compared to a full-range pool holding the same funds:
+  - **±5%** range ≈ **39×** full-range depth
+  - **±20%** range ≈ **8×** full-range depth
+  - **±50%** range ≈ **4×** full-range depth
+- **Out-of-range behavior:** if price leaves your band, the position holds 100% of one asset and pauses swapping until price returns (or until you move the range). You can also open a single-sided range order above or below spot.
+- **Owner unit NFT:** minting locks two of three position units inside the position box and sends the third circulating unit to your wallet. Whoever holds that unit owns the position.
 
-## Claiming permanent fees
+### CL presets and volatility matching
 
-Permanent fees pass through two steps before they reach you:
+Because tighter ranges lose more to stale prices on normal DEXs, V2 ships four CL presets (`GET /dex/v2/status`) designed to pair high public bot shields with low protected fees (all ≤ 1% protected so positions remain eligible for CoW pricing and CoW fees, and all **0% compounding** by default so extra LP income pays out cleanly without widening your range):
 
-1. **The pool collects them.** Every swap sets its permanent fee aside inside the pool box.
-2. **A flush moves them to the vault.** The vault is a separate box that pays providers. Miners flush
-   at the end of the order runs they put in their own blocks, and anyone can flush from the **Flush**
-   tab.
+| Preset | Public / Protected | Paid out | Depth band (offsets) | Suggested when 7d `σ` is… |
+|---|---|---|---|---|
+| **Stable / Pegged** | `1.00%` / `0.50%` | `0.15%` | `6×–10×` | `≤ 0.8% / day` (quiet or correlated pairs) |
+| **Balanced** *(default)* | `3.00%` / `0.30%` | `0.15%` | `4×–8×` | `0.8%–3.5% / day` (e.g. `ERG/LIT`, `ERG/SigUSD`) |
+| **Volatile** | `5.00%` / `0.50%` | `0.20%` | `2×–4×` | `≥ 3.5% / day` (volatile or bridged pairs) |
+| **Wide / Trending** | `3.00%` / `0.50%` | `0.20%` | `1×–2×` | Directional markets (consider full-range if trend persists) |
 
-Once fees are in the vault, the **Fees** tab lists them as **Claimable now**. Select
-**Claim settled permanent fees** on a provision to send them to your wallet. Fees still in the pool are
-listed as **Awaiting flush** and become claimable after the next flush.
+### Guardrails in Mint, Configure and Create Pool
 
-Each provision is owed its own share of every fee that arrived while it existed. Claiming takes nothing
-from anyone else, and what you do not claim stays owed to you.
+The UI automatically surfaces inline warnings for five common LP pitfalls:
 
-## Checking a provision NFT
+1. **Narrow range on a moving pair:** CL depth `≥ 20×` while daily volatility `σ > 0.8%/day`.
+2. **CL drawdown on high volatility:** CL position on a pair moving `≥ 3.5%/day`.
+3. **5% public fee on a LIT pair:** warns against 500 bps public on pool-discovered pairs without deep external markets.
+4. **Protected fee outside clearing sweet spot:** protected fee `< 0.21%` (can hinder mixed-venue slot-0 clearing) or `> 1.00%` (disqualifies the position from CoW pricing and CoW LP fees).
+5. **Coarse token precision:** fewer than `1,000` raw units of token Y per ERG, where integer rounding becomes noticeable on small swaps.
 
-Anyone can mint a token and name it like an owner NFT, so a token's name proves nothing. To check one,
-enter its token id under **Look up a provision NFT** on the **NFT search** tab. The client confirms the
-NFT owns an open provision, and shows that provision's pool, shares, fees and share of the reserves. A
-redeemed provision's NFT is reported as redeemed.
+### Managing CL positions in place
 
-Wallet LD-NFT links and clickable provision collateral open this search page with the token ID
-already entered. You can also search for NFTs you do not own. The result links to the pool’s **Liquidity** tab.
+From **Positions** (`/dex/v2/positions`) or the position's pool page, the owner can perform four operations without recreating the position:
 
-The **Wallet** page checks the NFTs in your own wallet the same way. See
-[Checking your wallet](../operations/wallet-page.mdx).
+- **Configure (`LD2_CLAdmin subOp 2`):** change public/protected/paid-out fees or recentre/move your price range with one-click preset switching—**without withdrawing liquidity**. (Compounding share and rent floor are fixed at mint.)
+- **Resize:** proportionally scale liquidity up or down while keeping your band centered on the same virtual-to-real proportions.
+- **Sweep:** collect all accumulated pending fees (`pendingX`, `pendingY`) to your wallet.
+- **Exit (`Extinguish`):** burn all position units and withdraw every remaining reserve, pending fee and rent buffer.
 
-## Closing a position
+### Reading CL risk analytics
 
-Closing redeems your shares for their part of the reserves, returns the provision box's 0.6 ERG, and
-burns the owner NFT. To close from the web interface, open the **Liquidity** tab and use
-**Remove liquidity**.
+Every CL card on **Positions** and **Manage CL** separates fee yield from price drift:
 
-**A redemption forfeits every permanent fee the provision has not claimed.** The provision box is
-spent, and the fees owed to it go with it. The interface handles this for you in each mode:
-
-| Mode | What happens to fees |
+| Metric | What it shows |
 |---|---|
-| Order | Fees already in the vault are claimed in the same transaction that places the order. Fees still awaiting a flush, and any that arrive while the order waits, are lost when it fills |
-| Direct | Nothing is claimed. The interface warns you and requires **Redeem anyway and give up these fees** before it sends |
+| **Edge status & alert** | **In range**, **Near lower/upper edge** (within 5% of a boundary), or **Below/Above range**, with direct **Move the range** (`Configure`) and **Resize** links |
+| **Vs holding** | Total value of reserves + uncollected fees compared against simply holding your mint-time deposit, shown in bps (and tokenX on non-LIT pairs; LIT pairs report at pool price without converting LIT to ERG) |
+| **Since the mint** | Per-token reserve changes since minting |
+| **Time in range** | Share of recent blocks during which price stayed inside your band |
+| **Entry** | Spot price and block height recorded in the mint box |
 
-To keep everything, flush from the **Flush** tab, claim from the **Fees** tab, and redeem afterwards.
+## Checking a position or provision NFT {#checking-a-provision-nft}
 
-## Keeping an idle position alive
+Anyone can mint a token with a misleading name. To verify any V2 full-range owner NFT, provision box ID, CL position unit or pending mint request—including ones you do not hold—enter the 64-character ID in the **Lookup** bar on **Positions** (`GET /dex/v2/positions/lookup/{id}`).
 
-Ergo lets anyone collect a box that has sat untouched for four years. A provision can safely sit much
-longer than that:
+Your client's **Wallet** page also verifies every **V2 full-range provision NFT**, **V2 CL position unit**, legacy **V1 LD-NFT**, and **SigmaFi wrap receipt** automatically, displaying live reserves, fees, range status and direct management links on hover. See [Checking your wallet](../operations/wallet-page.mdx).
 
-- **Claiming renews it.** A claim replaces the provision box with a new one, which starts the clock
-  again.
-- **Anyone may refresh an old one.** After 525,600 blocks, about two years on mainnet, anyone may
-  replace a provision box with an identical new one. A refresh moves nothing and changes no owner.
-- **On a token/token pool, a refresh pays the refresher.** The refresher may take up to 0.01 ERG from
-  the provision box, but never take the box below 0.4 ERG. That is about 20 refreshes, or 40 years.
-- **The 0.6 ERG floor covers the rest.** If neither of the above happens, the floor pays storage
-  rent, and the provision survives with a smaller floor. It covers two collections on an ERG/token
-  pool, and one on a token/token pool, whose provision box is larger.
+## Storage rent and permissionless refresh
+
+Ergo boxes untouched for four years become eligible for storage rent collection. V2 pools, vaults and provisions include permissionless refresh paths:
+
+- **Pools (full-range & CL):** anyone may refresh a pool box older than **525,600 blocks** (~2 years), keeping all reserves and policy intact and earning a bounty of up to **0.01 ERG** from its rent buffer.
+- **Vaults:** refreshable permissionlessly after **525,600 blocks** (no bounty, protecting LP fee balances).
+- **Full-range provisions:** refreshable after **788,400 blocks** (~3 years). By default, your client automatically refreshes your own wallet's provisions when eligible (`lithosdex-v2.maintenance.refreshProvisions = true`).
 
 ## Next steps
 
-- [Trading with orders](./orders.mdx): order fees, statuses and cancelling.
-- [Creating a pool](./creating-a-pool.mdx): starting a pool of your own, with yourself as its first
-  provider.
-- [LithosDex overview](./overview.mdx): how the price and fees work.
+- [Creating pools and CL positions](./creating-a-pool.mdx): launching a new full-range pool or minting a CL position step by step.
+- [Fees, rebates and shares](./fees.mdx): exact rates for every LP income stream.
+- [Settlement architecture and MEV guarantees](./settlement.mdx): how contracts enforce pool curves, CoW shares and rebates.

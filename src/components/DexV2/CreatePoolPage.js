@@ -14,11 +14,13 @@ import {
   decimalsOf,
   fmtAmt,
   fmtBps,
+  fmtErg,
   fmtNanoErg,
   fmtPct,
   fmtPrice,
   fmtRaw,
   marketPrice,
+  marketSourceLabel,
   mispriceLoss,
   parseRaw,
   rawToInputStr,
@@ -87,6 +89,8 @@ function CreatePoolView({ st }) {
   const [checkQuote, setCheckQuote] = useState(null);
   const [checkErr, setCheckErr] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [extMarket, setExtMarket] = useState(null);
+  const [marketLoading, setMarketLoading] = useState(false);
 
   const [ackLocked, setAckLocked] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -204,15 +208,35 @@ function CreatePoolView({ st }) {
     }
   };
 
+  // Fetch ErgoDEX & Mew pools for this pair as a market price source after V2 pools on the same pair
+  useEffect(() => {
+    setExtMarket(null);
+    if (!st.connected || !tokenX || !tokenY || tokenX === tokenY) {
+      setMarketLoading(false);
+      return undefined;
+    }
+    const ac = new AbortController();
+    setMarketLoading(true);
+    api
+      .getMarket(tokenX, tokenY, { signal: ac.signal })
+      .then((res) => setExtMarket(res))
+      .catch((e) => {
+        if (e?.name !== 'AbortError') setExtMarket(null);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setMarketLoading(false);
+      });
+    return () => ac.abort();
+  }, [st.connected, tokenX, tokenY]);
+
   const initialPrice = rawX > 0n && rawY > 0n ? toNum(rawY, decY) / toNum(rawX, decX) : 0;
 
-  // The recommended ratio: the market price from V2 pools. An off-market start is arbitraged away at once.
-  const mkt = useMemo(() => marketPrice(st.pools, st.tokens, tokenX, tokenY), [st.pools, st.tokens, tokenX, tokenY]);
-  const mktSource = !mkt
-    ? null
-    : !mkt.pool
-      ? 'V2 pools through ERG'
-      : `${tokX.ticker}/${tokY.ticker} ${mkt.pool.isHub ? 'hub' : mkt.pool.kind === 'CL' ? 'CL position' : 'pool'}`;
+  // The recommended ratio: V2 pool on the pair, else ErgoDEX & Mew (depth-weighted), else V2 through ERG.
+  const mkt = useMemo(
+    () => marketPrice(st.pools, st.tokens, tokenX, tokenY, extMarket),
+    [st.pools, st.tokens, tokenX, tokenY, extMarket],
+  );
+  const mktSource = mkt ? marketSourceLabel(mkt, tokX.ticker, tokY.ticker) : null;
   const ratio = mkt && initialPrice > 0 ? initialPrice / mkt.price : null;
   const gapBps = ratio ? Math.round(Math.abs(ratio - 1) * 10000) : 0;
   const priceWarn = (() => {
@@ -452,10 +476,17 @@ function CreatePoolView({ st }) {
                   {priceWarn}
                 </Callout>
               )}
+              {mkt?.source === 'market' && mkt.depthErg != null && mkt.depthErg < 10 && (
+                <Callout tone="warn" icon="alert">
+                  The external reference pool holds only {fmtErg(mkt.depthErg)} ERG of depth. Verify the market price
+                  before opening the pool.
+                </Callout>
+              )}
               {!mkt && (
                 <Callout icon="info">
-                  No V2 pool prices this pair yet. Check its price on another market first: arbitrage takes any gap from
-                  the starting price as soon as the pool opens.
+                  {marketLoading
+                    ? 'Checking ErgoDEX and Mew pools for a market price…'
+                    : 'No V2, ErgoDEX or Mew pool prices this pair yet. Check its price on another market first: arbitrage takes any gap from the starting price as soon as the pool opens.'}
                 </Callout>
               )}
 
@@ -560,8 +591,10 @@ function CreatePoolView({ st }) {
                   </dd>
                 </div>
                 <div>
-                  <dt>Market price</dt>
-                  <dd>{mkt ? `1 ${tokX.ticker} = ${fmtPrice(mkt.price)} ${tokY.ticker}` : 'No V2 price'}</dd>
+                  <dt>
+                    Market price{mktSource && <small> · {mktSource}</small>}
+                  </dt>
+                  <dd>{mkt ? `1 ${tokX.ticker} = ${fmtPrice(mkt.price)} ${tokY.ticker}` : 'No market price'}</dd>
                 </div>
                 <div>
                   <dt>Strategy</dt>

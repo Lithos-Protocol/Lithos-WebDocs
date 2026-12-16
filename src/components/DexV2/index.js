@@ -5,6 +5,8 @@ import SwapCard, { DEFAULTS } from './SwapCard';
 import PriceChart from './PriceChart';
 import ActivityDropdown from './ActivityDropdown';
 import Orders from './Orders';
+import TraderBenefitsModal from './TraderBenefits';
+import { Icon } from './ui';
 import { findShortestPoolPath } from './math';
 import s from './dexv2.module.css';
 
@@ -18,6 +20,7 @@ function SwapView({ st }) {
   const [cfg, setCfg] = useState(DEFAULTS);
   const [chartOn, setChartOn] = useState(true);
   const [limitPrice, setLimitPrice] = useState(null);
+  const [benefitsOpen, setBenefitsOpen] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(search);
@@ -97,9 +100,16 @@ function SwapView({ st }) {
           onLimitPriceChange={setLimitPrice}
           st={st}
         />
+        <div className={s.swapToolsRow}>
+          <button type="button" className={s.benefitsBtn} onClick={() => setBenefitsOpen(true)}>
+            <Icon name="shieldCheck" size={14} />
+            Trader Benefits
+          </button>
+        </div>
         {!chartOn && <ActivityDropdown pool={primaryPool} st={st} />}
         {!chartOn && <Orders st={st} />}
       </div>
+      {benefitsOpen && <TraderBenefitsModal st={st} onClose={() => setBenefitsOpen(false)} />}
     </div>
   );
 }

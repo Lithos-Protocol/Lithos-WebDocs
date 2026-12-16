@@ -1,0 +1,130 @@
+---
+sidebar_position: 3
+sidebar_label: Fees, rebates & shares
+tags:
+  - lithosdex
+description: Complete breakdown of every fee traders pay, every revenue stream LPs earn, and how miners and block producers are paid on LithosDex V2.
+---
+
+# Fees, rebates and shares
+
+<span className="badge badge--success">Standard</span>
+
+*For traders, LPs and miners who want to know exactly where every nanoERG and token goes. Covers both everyday costs and exact settlement parameters.*
+
+LithosDex V2 uses two distinct layers of fees: **pool-level fees** (set permanently on each full-range pool or adjusted by a CL position's owner) and **settlement-level fees and splits** (shared across all V2 pools and changeable only through a 72-hour timelocked 3-of-5 governance vote).
+
+## What traders pay
+
+### 1. Pool swap fees (Protected vs Public)
+
+Whenever a trade swaps through AMM pool reserves, it pays that pool's swap fee:
+
+- **Canonical ERG/LIT Hub** (immutable):
+  - **Protected fee:** **0.45%** (`0.30%` auto-compounds in reserves + `0.15%` paid out to LPs)
+  - **Public fee:** **1.00%** (`0.80%` auto-compounds in reserves + `0.20%` paid out to LPs)
+- **Other V2 full-range pools** (set by creator, immutable; `0.10%–5.00%` public, `0%–public` protected):
+  - Default presets: **Hub/Standard** `1.00% / 0.45%`, **Stable** `0.60% / 0.25%`, **Volatile** `1.50% / 0.45%`.
+- **CL positions** (adjustable by owner without withdrawing; `0.10%–5.00%` public, `0%–public` protected):
+  - Default presets: **Stable** `1.00% / 0.50%`, **Balanced** (default) `3.00% / 0.30%`, **Volatile** `5.00% / 0.50%`, **Wide/Trending** `3.00% / 0.50%`.
+- **External venues** (ErgoDEX, Mew, V1 hub): charge each external pool's own swap fee (for example 0.30% on V1 ERG/LIT, 0.30%–1.00% on most curated ErgoDEX pools).
+
+### 2. CoW crossing fee
+
+Volume that crosses another trader's order in the same Lithos block skips pool swap fees and price impact entirely, paying a flat **0.30% per side**:
+
+- **0.15%** to listed V2 pools on the pair (zero impermanent loss)
+- **0.15%** to the Lithos rollup (shared among miners)
+
+### 3. Execution fees (Protected vs Public)
+
+Every order box pays a fixed execution fee when it fills:
+
+| Mode / Tier | Trader pays | Rollup (miners) | Producer / Executor | Notes |
+|---|---|---|---|---|
+| **Protected — ERG tier** *(default)* | **0.022 ERG** | 0.012 ERG | 0.010 ERG → `LD2_BuyLit` (buys LIT for producer) | Default for protected swaps, limits, TWAP, chains |
+| **Protected — LIT tier** | **0.010 ERG + LIT worth 0.010 ERG** | 0.010 ERG | The LIT directly | Saves **~9.1%** vs ERG tier; quoted with a 4% price cushion; LIT refunded on cancel/expiry/public fill |
+| **Public order** *(default for public swaps)* | **0.003 ERG** | 0 | 0.003 ERG to whoever fills it | Used for public swaps and optional public fallback fills |
+| **Direct public swap** *(opt-in)* | **~0.001 ERG** network fee | 0 | Miner network fee only | No order box; subject to UTXO contention |
+
+- **Streams (TWAP) and Limit orders** pay one Lithos execution fee **per fill** (locked up front for the maximum number of fills; any unused fill fees are automatically refunded on the final fill or on cancel).
+- **Chained orders** pay `max(1, hops using legacy slot-0 venues)` Lithos execution fee tiers at the final hop. V2 and Mew hops add **zero** extra execution fee tiers.
+- Every order box also holds a **0.001 ERG** funding margin that returns to the trader in the payout.
+
+### 4. Routing splits and multi-hop routing fees
+
+LithosDex V2 treats single-pair splits and multi-hop chains differently:
+
+- **Single-pair split routing (no routing fee).** When a single-pair order splits across multiple pools and beats the best single pool, the extra output above the best single pool—the **routed saving**—splits **65% to the trader**, **20% to the rollup**, and **15% to the V2 pools** that filled the order (or to the rollup if no V2 pool was on the route). You always keep at least the best single pool's output plus 65% of any multi-venue improvement.
+- **Multi-hop chained orders (0.10%–0.40% routing fee — multi-hop only).** Single-pair swaps **never** pay this fee. Multi-hop chains across 2–4 pairs pay a single routing fee at the final hop on the routed (non-crossed) fraction of output:
+  - **0.10%** (`10 bps`) when **0%** of the route uses V2 pools (all legacy/external venues)
+  - Scaling linearly up to **0.40%** (`40 bps`) when **100%** of the route uses V2 pools
+  - Crossed CoW volume along any hop pays **0%** routing fee.
+  - The rollup receives at least **0.10%** first; V2 pools on the route receive what remains above 0.10%, up to 42%–50% of the routing fee (maximum **0.20%** of output at all-V2), split by ERG value moved.
+- **Chain exit fee (0.022 ERG, after hop 0 only).** Cancelling or expiring a chained order at hop 0 is free. Cancelling or expiring a partially completed chain after hop 0 pays **0.022 ERG** to the rollup fee box.
+
+## What liquidity providers earn
+
+V2 full-range LPs and CL owners earn **five** streams of revenue (V1, ErgoDEX and Mew pools earn only their own swap fees):
+
+| Income stream | Rate (launch parameters) | Paid when | Impermanent loss? |
+|---|---|---|---|
+| **Pool swap fees** | Pool's protected / public fee | Every AMM swap through the pool | Standard AMM exposure |
+| **Arbitrage rebate** | **50%** of in-block arb surplus | A Lithos block closes a price gap across venues | Recaptures LVR directly |
+| **Single-pair surplus share** | **15%** of routed saving | A single-pair order splits across venues | Standard split fill |
+| **CoW crossing fee** | **0.15% per side** | Opposing orders cross on the pair (pool reserves ≥ 10% share and fee ≤ 1%) | **Zero IL** — reserves do not move |
+| **Multi-hop routing fee** | **Up to 0.20%** of routed output | A 2–4 hop chained order routes through the pool | Only on multi-hop chains |
+
+In addition, the default Lithos client shares **50% of net external-order profit** (after source payouts and the 0.022 ERG fee) with moved V2 legs. On full-range pools, income beyond swap fees is **50% compounded / 50% paid out** by default; on CL positions, it follows the position's mint-time compounding share (**0% by default**, so it pays out cleanly without widening your range).
+
+## What miners and block producers earn
+
+| Recipient | Revenue sources | How it pays out |
+|---|---|---|
+| **Lithos rollup** *(shared by all miners in that block's payout by NISP score)* | • **0.15% per side** CoW rollup fee<br/>• **0.012 ERG** per ERG-only order & external order, **0.010 ERG** per LIT-tier order<br/>• **50%** of in-block arbitrage surplus<br/>• **20%** of single-pair routed savings (+ LP 15% if no V2 pool)<br/>• **≥ 50%** of multi-hop chain routing fees (floor 0.10%)<br/>• **0.022 ERG** chain exit fees after hop 0<br/>• **50%** of net external-order profit (default client) | ERG lands in ERG-only **rollup fee boxes** merged into the block's Holding payout. Non-ERG tokens are sold via public [Dutch fee auctions](./auctions.mdx) whose ERG proceeds go straight into rollup fee boxes. |
+| **Block producer** *(personally)* | • **~0.010 ERG in LIT** per protected order and per external order | Paid directly from LIT-tier orders, or bought via `LD2_BuyLit` in an ERG/LIT batch from the 0.010 ERG carved out of each ERG-only order. |
+
+## Worked examples
+
+### Example 1: Small 2 ERG swap (`ERG → LIT`)
+
+- **Public order:** 1.00% hub fee (`0.020 ERG`) + `0.003 ERG` executor fee = **0.023 ERG total**.
+- **Protected order (ERG tier):** 0.45% hub fee (`0.009 ERG`) + `0.022 ERG` Lithos fee = **0.031 ERG total**.
+- **Outcome:** Public is cheaper by `0.008 ERG` and fills on the next normal block. The UI defaults trades under **5 ERG** to Public. (Break-even on the hub against a public order is **~3.5 ERG** on the ERG tier, or **~3.1 ERG** on the LIT tier.)
+
+### Example 2: Medium 50 ERG swap (`ERG → LIT`)
+
+- **Public order:** 1.00% (`0.500 ERG`) + `0.003 ERG` = **0.503 ERG** cost, exposed to MEV.
+- **Protected order (ERG tier, no CoW):** 0.45% (`0.225 ERG`) + `0.022 ERG` = **0.247 ERG** cost — saving **0.256 ERG** with full sandwich protection.
+- **Protected order (if fully crossed via CoW):** 0.30% (`0.150 ERG`) + `0.022 ERG` = **0.172 ERG** cost, with **zero price impact**.
+- **Protected order (LIT tier):** saves an extra `0.002 ERG` (~9% off the execution fee).
+
+### Example 3: 3-hop chained swap (`SigUSD → ERG → LIT → RSN`)
+
+- Suppose all three hops use V2 pools (100% V2 share).
+- Pool fees apply on each hop's routed volume; any hop that crosses CoW pays only 0.30% and zero routing fee.
+- At the final hop, a single **0.40%** multi-hop routing fee applies to the routed output (`0.20%` to the rollup, `0.20%` split among the V2 pools along the route), plus one **0.022 ERG** Lithos execution fee.
+- Everything settles atomically in one Lithos block—no stranded middle tokens and no price movement between hops.
+
+## Complete fee and parameter reference
+
+| Item | Launch value | Paid by | Goes to | Controlled by |
+|---|---|---|---|---|
+| Hub public / protected swap fee | 1.00% (0.80/0.20) / 0.45% (0.30/0.15) | Trader | Hub LPs | Pool (immutable) |
+| Other full-range swap fee | 0.10%–5.00% pub / 0%–pub prot | Trader | Pool LPs | Creator (immutable) |
+| CL position swap fee | 0.10%–5.00% pub / 0%–pub prot | Trader | Position owner | Owner (mutable via Configure) |
+| CoW fee | 0.30% per side (0.15% LP / 0.15% rollup) | Crossed orders | V2 pools + Rollup | Settlement `R4` (votable) |
+| Lithos execution fee (ERG tier) | 0.022 ERG (0.012 rollup / 0.010 `LD2_BuyLit`) | Protected order / external order | Rollup + Producer (in LIT) | Settlement `R4` (votable) |
+| Lithos execution fee (LIT tier) | 0.010 ERG + 0.010 ERG of LIT | Protected order | Rollup + Producer | Settlement `R4` (votable) |
+| Public execution fee | 0.003 ERG default | Public / fallback order | Executor | Order box |
+| Arbitrage rebate | 50% LPs / 50% rollup | Arb surplus | Moved V2 pools + Rollup | Settlement `R4` (votable) |
+| Single-pair routed saving | 65% trader / 20% rollup / 15% LPs | Multi-venue saving | Trader + Rollup + V2 pools | Settlement `R4` (votable) |
+| Multi-hop chain routing fee | 0.10% (0% V2) to 0.40% (100% V2) | Multi-hop chains only | Rollup (≥ 0.10%) + V2 pools (≤ 0.20%) | Settlement `R4(16..17)` (votable) |
+| Chain exit fee (after hop 0) | 0.022 ERG | Cancelled/expired mid-route chain | Rollup fee box | Chain contract |
+| Rollup token auctions | 110% of quote (4×15 blks) or 1,000 ERG (25×10 blks) | Auction buyer | Rollup fee box (ERG only) | Fee auction contract |
+
+## Next steps
+
+- [Trading and orders](./orders.mdx): how to use Protected, Public, Limit and TWAP orders in the UI.
+- [Providing liquidity](./liquidity.mdx): how LPs capture these fee streams and configure presets.
+- [Rollup fee auctions](./auctions.mdx): how non-ERG rollup tokens convert to ERG.

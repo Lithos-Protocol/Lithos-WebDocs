@@ -172,6 +172,10 @@ export const getPoolPriceHistory = (poolId, { range = '1D', bucket, signal } = {
 export const getPoolRecentActivity = (poolId, { limit = 25, signal } = {}) =>
   req(`/dex/v2/pools/${enc(poolId)}/activity/recent`, { query: { limit }, signal });
 
+/** GET /dex/v2/market — ErgoDEX AMM and Mew token/token pools on one pair, deepest first. */
+export const getMarket = (tokenA, tokenB, { signal } = {}) =>
+  req('/dex/v2/market', { query: { tokenA, tokenB }, signal });
+
 /* ============================================================
    Swaps, orders, limit orders, TWAP streams & implicit chained routing
    ============================================================ */

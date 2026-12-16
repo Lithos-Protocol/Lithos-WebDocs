@@ -60,6 +60,22 @@ export const reclaimArbStake = () => request('/wallet/arb/reclaim', { method: 'P
 /** POST /wallet/arb/resume — runs arb again after a reclaim, re-arming auto-reserve. Answers as GET /wallet/arb. */
 export const resumeArbStake = () => request('/wallet/arb/resume', { method: 'POST', auth: true });
 
+/** POST /wallet/consolidate/check — previews one wallet consolidation transaction without sending it. */
+export const checkConsolidation = (targetUtxos) =>
+  request('/wallet/consolidate/check', {
+    method: 'POST',
+    auth: true,
+    body: targetUtxos != null ? { targetUtxos } : {},
+  });
+
+/** POST /wallet/consolidate — merges wallet boxes in one transaction via the engine queue. */
+export const consolidateWallet = (targetUtxos) =>
+  request('/wallet/consolidate', {
+    method: 'POST',
+    auth: true,
+    body: targetUtxos != null ? { targetUtxos } : {},
+  });
+
 /** GET /wallet/tokens/verified — open, so it doubles as the connection test. */
 export const getVerifiedTokens = () => request('/wallet/tokens/verified');
 

@@ -1,0 +1,97 @@
+---
+sidebar_position: 1
+sidebar_label: Overview (V1)
+tags:
+  - lithosdex
+  - v1
+description: Legacy LithosDex V1 overview — how V1 pools price trades, what they cost, and how V1 orders work.
+---
+
+# LithosDex V1
+
+<span className="badge badge--success">Standard</span>
+
+:::info Legacy V1 documentation
+This page covers **LithosDex V1** (`/dex`), kept available while liquidity migrates. For the current exchange—with protected Lithos-block settlement, CoW crossing, concentrated liquidity, and multi-hop routing—see [LithosDex V2](../overview.mdx).
+:::
+
+*For anyone trading on legacy LithosDex V1 pools through the Lithos client. No Ergo or smart contract experience needed.*
+
+LithosDex V1 is the first-generation decentralized exchange for ERG, LIT and other Ergo tokens built into the Lithos client. This page explains how a V1 trade is priced, what it costs, and how orders reach a V1 pool, using the V1 ERG:LIT pool as the example.
+
+It does not cover the other V1 pools, which are in [Choosing a pool (V1)](./pools.mdx), depositing into a V1 pool, which is in [Providing liquidity (V1)](./liquidity.mdx), or the settings a miner uses to fill other people's orders, which are in [Batching and orders](../../configuration/batching.mdx).
+
+## How the price is set
+
+The V1 ERG:LIT pool holds ERG and LIT together in a single box on Ergo. You trade against the pool, not against another person, so a trade never waits for someone to take the other side. Every other V1 LithosDex pool works the same way with its own pair, either ERG and a token or two tokens.
+
+The pool sets its price from its own reserves. It keeps the product of its ERG and its LIT constant across a trade, before fees. Two things follow from that:
+
+- **Every trade moves the price.** Buying LIT takes LIT out of the pool and puts ERG in, so the next LIT costs a little more.
+- **Large trades move it further.** The bigger your trade is against the reserves, the worse your average price. The web interface shows the price you will get before you confirm.
+
+The reserves belong to **liquidity providers**, who deposit ERG and LIT together and earn the fees trades pay. During the V2 migration, the V1 ERG:LIT hub is also listed as a venue inside LithosDex V2 settlements so traders can reach both hubs together.
+
+## What a trade costs
+
+Every swap on V1 ERG:LIT pays about 0.3% of what you put in, in two equal parts. Other V1 pools set their own fees, shown on each pool's page:
+
+| Fee | Share of your input | Where it goes |
+|---|---|---|
+| Pool fee | 0.15% | Stays in the reserves, which raises the value of every provider's share |
+| Permanent fee | 0.15% | Set aside for providers, who claim it separately |
+
+On top of that you pay:
+
+- **A network fee** on the transaction you send, as with any Ergo transaction.
+- **An executor fee**, if you trade with an order. It is paid only when a miner fills the order.
+
+## Orders and direct trades
+
+A V1 trade reaches the pool in one of two ways. The **Use orders** switch in the V1 interface picks between them, and it is on by default:
+
+| | Order | Direct trade |
+|---|---|---|
+| What you send | An order box that holds your funds and your terms | A transaction that spends the pool itself |
+| Who completes it | A miner, who fills the order against the pool | You, if your transaction lands |
+| Extra cost | The executor fee, 0.003 ERG by default, paid only on fill | None |
+| When several trades arrive at once | Miners fill them one after another in the same block | Only one can spend the current pool box. The rest fail and must be sent again |
+| If you change your mind | Cancel the order and your funds come back | Nothing to cancel once it is sent |
+
+**Use orders.** The pool is one box, so direct trades collide with each other and with miners. A miner filling orders replaces any unconfirmed direct trade in the blocks it builds, and that trade then has to be sent again against the new pool. An order does not collide: it waits in its own box until a miner fills it at your price or better.
+
+[Trading with orders (V1)](./orders.mdx) covers placing, following and cancelling a V1 order.
+
+## Who fills orders
+
+Miners do. A Lithos miner with block transactions turned on fills LithosDex orders in the blocks it mines, and keeps each order's executor fee. A miner can also fill orders by broadcasting them to the network, paying the network fee out of the executor fee.
+
+Filling is permissionless and checked by the order's own contract. A miner cannot fill your order at a worse price than your minimum, and cannot take anything but the executor fee you set.
+
+**An order paying less than miners accept waits.** Miners skip orders whose executor fee is below their own minimum. The default executor fee clears the shipped minimum of every miner running this client, so leave it unless you have a reason to change it.
+
+## Using the V1 web interface
+
+Open **LithosDex** in the client's navigation bar, then click the **LithosDex V1** button in the top toolbar to open `/dex`. Every tab but **Pools** acts on the pool chosen in the header, ERG:LIT by default:
+
+| Tab | What you do there |
+|---|---|
+| **Swap** | Trade one side of the pool for the other, and follow or cancel your V1 orders |
+| **Liquidity** | Deposit into the pool, close a position, or look up a provision NFT |
+| **Flush** | Move the permanent fees the pool has collected into the vault, where providers claim them |
+| **Fees** | See and claim the permanent fees your positions have earned |
+| **History** | Chart the fees earned over time, for the whole pool or one position. Verified pools only |
+| **Pools** | Find a V1 pool, check its badge, or create a V1 pool |
+
+Anything that sends a transaction needs the client's API key. Enter it under **Settings** on the Swap tab. Read [Remembering the key in the web panel](../../configuration/node.mdx#remembering-the-key-in-the-web-panel) before turning on **Remember API key in this browser**.
+
+:::danger Your client signs with your node wallet
+LithosDex trades spend funds from the node wallet the client uses. Keep the client's port off the open internet, and change the shipped API key. See [Node connection and security](../../configuration/node.mdx).
+:::
+
+## Next steps
+
+- [LithosDex V2 overview](../overview.mdx): the current exchange with sandwich resistance, CoW crossing, CL positions and multi-hop routing.
+- [Choosing a pool (V1)](./pools.mdx): V1 pool kinds and genesis checks.
+- [Trading with orders (V1)](./orders.mdx): placing, following and cancelling a V1 order.
+- [Providing liquidity (V1)](./liquidity.mdx): managing and redeeming V1 provisions.

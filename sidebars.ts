@@ -44,10 +44,31 @@ const sidebars: SidebarsConfig = {
       label: "LithosDex",
       link: { type: "doc", id: "lithosdex/overview" },
       items: [
-        { type: "doc", id: "lithosdex/pools" },
         { type: "doc", id: "lithosdex/orders" },
+        { type: "doc", id: "lithosdex/fees" },
+        { type: "doc", id: "lithosdex/pools" },
         { type: "doc", id: "lithosdex/liquidity" },
         { type: "doc", id: "lithosdex/creating-a-pool" },
+        { type: "doc", id: "lithosdex/auctions" },
+        {
+          type: "category",
+          label: "Architecture & miners",
+          items: [
+            { type: "doc", id: "lithosdex/miners" },
+            { type: "doc", id: "lithosdex/settlement" },
+          ],
+        },
+        {
+          type: "category",
+          label: "LithosDex V1 (legacy)",
+          items: [
+            { type: "doc", id: "lithosdex/v1/overview" },
+            { type: "doc", id: "lithosdex/v1/pools" },
+            { type: "doc", id: "lithosdex/v1/orders" },
+            { type: "doc", id: "lithosdex/v1/liquidity" },
+            { type: "doc", id: "lithosdex/v1/creating-a-pool" },
+          ],
+        },
       ],
     },
     {

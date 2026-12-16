@@ -1,0 +1,56 @@
+---
+sidebar_position: 5
+sidebar_label: Creating a pool (V1)
+tags:
+  - lithosdex
+  - v1
+description: Legacy LithosDex V1 pool creation — transactions, costs, fees and API reference.
+---
+
+# Creating a pool (V1)
+
+<span className="badge badge--info">Advanced</span>
+
+:::info Legacy V1 documentation
+This page covers legacy **LithosDex V1** pool creation (`/dex`). New pools should normally be created on LithosDex V2 — see [Creating pools and CL positions](../creating-a-pool.mdx).
+:::
+
+*Assumes you know what a provision is and how a pool's price follows its reserves. Read [Providing liquidity (V1)](./liquidity.mdx) first.*
+
+## What creating a V1 pool does
+
+Creating a V1 pool sends four transactions from your node wallet, in order: mint pool NFT, mint vault NFT, mint owner NFT, and send the genesis transaction creating the pool, vault and first provision. One millionth of shares stays locked in the pool forever.
+
+:::danger The opening price is yours to get right
+Anyone can trade against the pool once its genesis is in a block. If your price differs from the market price, the first trades buy the cheap side until the pool's price matches the market, and that difference comes out of your reserves.
+:::
+
+## What it costs
+
+| Box | ERG it holds | Returned |
+|---|---|---|
+| Token/token pool | 6.3 ERG | Never |
+| Token/token vault | 2.3 ERG | Never |
+| ERG/token vault | 0.1 ERG | Never |
+| Your provision | 0.6 ERG | When you redeem the provision |
+
+## Choosing the fees
+
+| Fee | Default | Where it goes |
+|---|---|---|
+| Kept by the pool | 0.15% | Stays in the reserves, raising the value of every share |
+| To providers, selling the first asset | 0.15% | Set aside for providers to claim |
+| To providers, selling the second asset | 0.15% | Set aside for providers to claim |
+
+A V1 pool's fees never change after its genesis.
+
+## Creating a pool through the API
+
+`POST /dex/pools/create/check` returns the quote, and `POST /dex/pools/create` sends the four transactions (both require `api_key`, and create requires `"acknowledgeLocked": true`).
+
+See [Quote a new LithosDex pool](../../lithosapi/check-ld-pool-create.api.mdx) and [Create a LithosDex pool](../../lithosapi/create-ld-pool.api.mdx) for every response field.
+
+## Next steps
+
+- [Creating pools and CL positions (V2)](../creating-a-pool.mdx): genesis-verified 5-stage V2 pools and concentrated liquidity.
+- [Providing liquidity (V1)](./liquidity.mdx): what a V1 provision earns and how to close it.

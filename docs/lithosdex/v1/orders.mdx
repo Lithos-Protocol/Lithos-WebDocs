@@ -1,0 +1,62 @@
+---
+sidebar_position: 3
+sidebar_label: Trading with orders (V1)
+tags:
+  - lithosdex
+  - v1
+description: Legacy LithosDex V1 orders — placing, what they lock and pay, following and cancelling.
+---
+
+# Trading with orders (V1)
+
+<span className="badge badge--success">Standard</span>
+
+:::info Legacy V1 documentation
+This page covers **LithosDex V1** orders (`/dex`). For LithosDex V2 protected swaps, CoW crossing, multi-hop chains, partial limit orders and TWAP streams, see [Trading and orders](../orders.mdx).
+:::
+
+*For anyone trading on legacy LithosDex V1. Read the [LithosDex V1 overview](./overview.mdx) first.*
+
+An order is how you trade on LithosDex V1 without racing anyone for the pool.
+
+## What an order is
+
+A V1 order is a box on Ergo that holds the funds you are trading and states your terms. Its contract lets exactly two things happen to it:
+
+- **A miner fills it.** The miner trades your funds against the pool, and the contract requires you to receive at least your minimum. The miner keeps the executor fee and nothing else.
+- **You cancel it.** Only your key can spend it this way, and your funds come back to you.
+
+Nobody else can move the funds, and there is no time limit on V1 orders. An order that is never filled waits until you cancel it.
+
+## Placing a swap order
+
+1. Open **LithosDex V1** (`/dex`), choose the pool in the header, then open the **Swap** tab.
+2. Check that **Use orders** is on.
+3. Enter the amount you want to trade and choose a **Slippage** allowance.
+4. On an unverified pool, tick **I understand this pool is not on the verified list**.
+5. Check the quote, then select **Place order**.
+
+## What an order costs and locks
+
+| Line | What it is | When you pay it |
+|---|---|---|
+| **Executor fee** | What the miner who fills your order keeps. 0.003 ERG by default | Only when the order fills |
+| **Network fee** | The fee on the transaction that places the order | When you place it |
+| Total locked | Your trade amount plus the executor fee, held in the order box | Returned in full if you cancel |
+
+**A cancelled order pays no executor fee.** Cancelling pays an ordinary network fee.
+
+The executor fee comes from `lithosdex.orders` in your configuration or **Custom order fees** under Settings. See [Batching and orders](../../configuration/batching.mdx#fees-on-orders-you-place).
+
+## Following and cancelling an order
+
+**Your orders** lists every outstanding V1 order your wallet owns on the chosen pool (`Placing`, `Open`, `Filling`, `Cancelling`). Select **Cancel** next to an order to return its funds and executor fee to your wallet.
+
+:::note A miner may fill it first
+If a miner's fill confirms before your cancel, the order is filled and your cancel fails. You then have the result of the trade at your minimum or better.
+:::
+
+## Next steps
+
+- [Providing liquidity (V1)](./liquidity.mdx): depositing into and closing V1 provisions.
+- [Trading and orders (V2)](../orders.mdx): protected swaps, limits and TWAP on LithosDex V2.

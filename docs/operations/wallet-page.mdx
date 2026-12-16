@@ -58,7 +58,9 @@ the single-unit tokens in your wallet against the LithosDex pools and marks each
 
 | Badge | What it means |
 |---|---|
-| **LD-NFT** | The NFT owns an open provision. Hover to see its stats, or click it to open **LithosDex > NFT search** with its token ID and result |
+| **V2 provision** | The NFT owns a live LithosDex V2 full-range provision. Hover to see reserves, accrued fees, awaiting-flush fees and share, or click to open the pool |
+| **CL position** | The token is a circulating owner unit of a LithosDex V2 concentrated-liquidity position. Hover to see its price range, in-range status, reserves, fees and performance vs holding |
+| **LD-NFT** | The NFT owns an open first-generation (V1) provision. Hover to see its stats, or click it to open its lookup |
 | **Not an LD-NFT** | The token is named like a provision NFT, but owns no open provision |
 
 The check runs by itself when the wallet holds 100 tokens or fewer. Above that, tick
@@ -83,6 +85,16 @@ spendable ERG. The client also does this on a timer, as
 [Sweeping lending rewards](../configuration/wallet.mdx#sweeping-lending-rewards) describes.
 
 **Primary address** shows the address that receives change and swept rewards.
+
+## Consolidating wallet UTXOs
+
+Over time, frequent swaps, change outputs and payouts can split your wallet across many small boxes (UTXOs). Select **Consolidate** in the top right of the **Spendable** card to preview and run a one-transaction consolidation (`POST /wallet/consolidate/check` and `POST /wallet/consolidate`):
+
+- **Default target (32 boxes by default):** merges only the oldest eligible confirmed boxes needed to bring the wallet down to `wallet.seed.target-utxos`, keeping enough boxes for the engine to spend in parallel.
+- **Merge to 1:** switches `targetUtxos` to `1` to merge as many eligible boxes as one transaction allows (up to `wallet.max-inputs`, default 75; one output plus one per further 50 token IDs).
+- **Safe exclusions:** consolidation skips unconfirmed boxes, boxes held by transactions in flight, boxes spent in the mempool, and locked mining rewards. Your arb stake sits outside the node wallet and is never touched.
+
+Before anything is sent, the confirmation strip displays how many boxes will merge, how many boxes remain afterwards, the ERG and token types moved, and the miner fee (`0.001 ERG`). Manual consolidation works whether or not the periodic pass (`wallet.consolidation.enabled`) is enabled.
 
 ## Reading and reclaiming the arb stake
 

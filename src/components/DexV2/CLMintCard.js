@@ -18,8 +18,11 @@ import {
   big,
   computeCLReserves,
   decimalsOf,
+  fmtErg,
   fmtPrice,
   fmtRaw,
+  marketPrice,
+  marketSourceLabel,
   pairVolatility,
   poolSpotPrice,
   presetDepth,
@@ -66,6 +69,9 @@ export default function CLMintCard({
   const [feePreset, setFeePreset] = useState(null);
   const presetsApplied = useRef(false);
   const [manualSpotStr, setManualSpotStr] = useState('');
+  const [overrideSpot, setOverrideSpot] = useState(false);
+  const [extMarket, setExtMarket] = useState(null);
+  const [marketLoading, setMarketLoading] = useState(false);
   const [clMinStr, setClMinStr] = useState('');
   const [clMaxStr, setClMaxStr] = useState('');
   const [activeSide, setActiveSide] = useState('x'); // 'x' | 'y'
@@ -85,7 +91,8 @@ export default function CLMintCard({
   const decX = decimalsOf(tokX);
   const decY = decimalsOf(tokY);
 
-  // Determine reference spot price in Y per X display units from an existing V2 pool or manual input.
+  // Determine reference spot price in Y per X display units from an existing V2 pool,
+  // external ErgoDEX/Mew pools (`GET /dex/v2/market`), V2 cross-rate through ERG, or manual input.
   const poolSpot = useMemo(() => {
     if (!referencePool) return 0;
     const sp = poolSpotPrice(referencePool, st.tokens);
@@ -93,7 +100,47 @@ export default function CLMintCard({
     return referencePool.tokenX === tokenX ? sp : 1 / sp;
   }, [referencePool, st.tokens, tokenX]);
 
-  const spot = poolSpot > 0 ? poolSpot : parseFloat(manualSpotStr) || 0;
+  // Reset manual overrides and stale range bounds when the token pair changes
+  useEffect(() => {
+    setOverrideSpot(false);
+    setManualSpotStr('');
+    setExtMarket(null);
+    setClMinStr('');
+    setClMaxStr('');
+  }, [tokenX, tokenY]);
+
+  // Fetch ErgoDEX & Mew pools whenever no V2 pool sits directly on this pair
+  useEffect(() => {
+    if (!st.connected || poolSpot > 0 || !tokenX || !tokenY || tokenX === tokenY) {
+      setExtMarket(null);
+      setMarketLoading(false);
+      return undefined;
+    }
+    const ac = new AbortController();
+    setMarketLoading(true);
+    api
+      .getMarket(tokenX, tokenY, { signal: ac.signal })
+      .then((res) => setExtMarket(res))
+      .catch((e) => {
+        if (e?.name !== 'AbortError') setExtMarket(null);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setMarketLoading(false);
+      });
+    return () => ac.abort();
+  }, [st.connected, poolSpot, tokenX, tokenY]);
+
+  const mkt = useMemo(
+    () => (poolSpot > 0 ? null : marketPrice(st.pools, st.tokens, tokenX, tokenY, extMarket)),
+    [poolSpot, st.pools, st.tokens, tokenX, tokenY, extMarket],
+  );
+  const mktSource = mkt ? marketSourceLabel(mkt, tokX.ticker, tokY.ticker) : null;
+  const spot =
+    poolSpot > 0
+      ? poolSpot
+      : overrideSpot
+        ? parseFloat(manualSpotStr) || 0
+        : mkt?.price || parseFloat(manualSpotStr) || 0;
 
   const clPresets = st.presets?.cl || [];
   const vol = useMemo(() => pairVolatility(st.pools, tokenX, tokenY), [st.pools, tokenX, tokenY]);
@@ -387,21 +434,71 @@ export default function CLMintCard({
         </div>
       )}
 
-      {!(poolSpot > 0) && (
-        <div className={s.formField}>
-          <label htmlFor="cl-manual-spot" className={s.popLabel}>
-            Starting price ({tokY.ticker} per 1 {tokX.ticker})
-          </label>
-          <input
-            id="cl-manual-spot"
-            className={s.textIn}
-            inputMode="decimal"
-            placeholder="No live pool yet — enter reference spot price"
-            value={manualSpotStr}
-            onChange={(e) => setManualSpotStr(e.target.value.replace(/[^0-9.]/g, ''))}
-          />
-        </div>
-      )}
+      {!(poolSpot > 0) &&
+        (mkt && !overrideSpot ? (
+          <>
+            <dl className={s.rows}>
+              <div>
+                <dt>
+                  Spot price <small>· {mktSource}</small>
+                </dt>
+                <dd>
+                  1 {tokX.ticker} = {fmtPrice(mkt.price)} {tokY.ticker}{' '}
+                  <button
+                    type="button"
+                    className={s.inlineLink}
+                    style={{ marginLeft: 6, fontSize: 11 }}
+                    onClick={() => {
+                      setManualSpotStr(String(Number(mkt.price.toPrecision(6))));
+                      setOverrideSpot(true);
+                    }}
+                  >
+                    Edit
+                  </button>
+                </dd>
+              </div>
+            </dl>
+            {mkt.source === 'market' && mkt.depthErg != null && mkt.depthErg < 10 && (
+              <Callout tone="warn" icon="alert">
+                The external reference pool holds only {fmtErg(mkt.depthErg)} ERG of depth. Verify the spot price before
+                minting.
+              </Callout>
+            )}
+          </>
+        ) : (
+          <div className={s.formField}>
+            <div className={s.formLabelRow}>
+              <label htmlFor="cl-manual-spot" className={s.popLabel}>
+                Starting price ({tokY.ticker} per 1 {tokX.ticker})
+              </label>
+              {overrideSpot && mkt && (
+                <button
+                  type="button"
+                  className={s.inlineLink}
+                  style={{ fontSize: 11.5 }}
+                  onClick={() => {
+                    setOverrideSpot(false);
+                    setManualSpotStr('');
+                  }}
+                >
+                  Use {mktSource}
+                </button>
+              )}
+            </div>
+            <input
+              id="cl-manual-spot"
+              className={s.textIn}
+              inputMode="decimal"
+              placeholder={
+                marketLoading
+                  ? 'Checking ErgoDEX & Mew pools…'
+                  : 'No live V2, ErgoDEX or Mew pool — enter reference spot price'
+              }
+              value={manualSpotStr}
+              onChange={(e) => setManualSpotStr(e.target.value.replace(/[^0-9.]/g, ''))}
+            />
+          </div>
+        ))}
 
       {clPresets.length > 0 && (
         <Seg

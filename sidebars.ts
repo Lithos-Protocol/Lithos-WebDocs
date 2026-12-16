@@ -52,10 +52,11 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "lithosdex/auctions" },
         {
           type: "category",
-          label: "Architecture & miners",
+          label: "Architecture & developers",
           items: [
             { type: "doc", id: "lithosdex/miners" },
             { type: "doc", id: "lithosdex/settlement" },
+            { type: "doc", id: "lithosdex/external-ui" },
           ],
         },
         {

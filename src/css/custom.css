@@ -1650,3 +1650,30 @@ details.openapi-markdown__details > summary.openapi-markdown__summary::before {
   margin: 0 !important;
   overflow: visible !important;
 }
+
+/* ===== MARKDOWN DISCLOSURES (<details>) =====
+   Match the dark Lithos card palette instead of Infima's default alert--info tint,
+   and wrap continuous hex blobs inside disclosure code blocks so long script bytes
+   remain readable and one-click copyable without massive horizontal scrollbars. */
+.markdown details:not(.openapi-markdown__details):not(.openapi-security__details) {
+  background: rgba(10, 15, 30, 0.72) !important;
+  border: 1px solid rgba(56, 189, 248, 0.16) !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  --docusaurus-details-decoration-color: var(--lithos-sky);
+  margin: 0.75rem 0 !important;
+}
+
+.markdown details:not(.openapi-markdown__details):not(.openapi-security__details) > summary {
+  color: var(--lithos-text) !important;
+  font-weight: 500;
+}
+
+.markdown details:not(.openapi-markdown__details):not(.openapi-security__details) > summary:hover {
+  color: #ffffff !important;
+}
+
+.markdown details:not(.openapi-markdown__details):not(.openapi-security__details) pre code {
+  white-space: pre-wrap;
+  word-break: break-all;
+}

@@ -83,6 +83,12 @@ function SwapView({ st }) {
             st={st}
             onInvert={() => setChartInv((v) => !v)}
             limitPrice={chartLimitPrice}
+            headerAction={
+              <button type="button" className={s.benefitsBtn} onClick={() => setBenefitsOpen(true)}>
+                <Icon name="shieldCheck" size={14} />
+                Trader Benefits
+              </button>
+            }
           />
           <ActivityDropdown pool={primaryPool} st={st} />
           <Orders st={st} />
@@ -98,14 +104,9 @@ function SwapView({ st }) {
           chartOn={chartOn}
           toggleChart={toggleChart}
           onLimitPriceChange={setLimitPrice}
+          onOpenBenefits={() => setBenefitsOpen(true)}
           st={st}
         />
-        <div className={s.swapToolsRow}>
-          <button type="button" className={s.benefitsBtn} onClick={() => setBenefitsOpen(true)}>
-            <Icon name="shieldCheck" size={14} />
-            Trader Benefits
-          </button>
-        </div>
         {!chartOn && <ActivityDropdown pool={primaryPool} st={st} />}
         {!chartOn && <Orders st={st} />}
       </div>

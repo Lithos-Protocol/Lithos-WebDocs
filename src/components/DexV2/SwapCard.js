@@ -555,7 +555,18 @@ function RouteDropdown({ quote, open, onToggle, st }) {
  * Live V2 Swap, Limit Order & TWAP card wired to `/dex/v2/swap`, `/dex/v2/orders`, `/dex/v2/limits`,
  * `/dex/v2/chains` (implicit multi-hop/split routing) and `/dex/v2/streams` (TWAP).
  */
-export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, toggleChart, onLimitPriceChange, st }) {
+export default function SwapCard({
+  tin,
+  tout,
+  setPair,
+  cfg,
+  setCfg,
+  chartOn,
+  toggleChart,
+  onLimitPriceChange,
+  onOpenBenefits,
+  st,
+}) {
   const [tradeKind, setTradeKind] = useState('swap'); // 'swap' | 'limit' | 'twap'
   const [amountStr, setAmountStr] = useState('');
   const [debStr, setDebStr] = useState('');
@@ -1704,6 +1715,17 @@ export default function SwapCard({ tin, tout, setPair, cfg, setCfg, chartOn, tog
           onChange={setTradeKind}
         />
         <div className={s.cardTools}>
+          {!chartOn && onOpenBenefits && (
+            <button
+              type="button"
+              className={`${s.iconBtn} ${s.iconBenefit}`}
+              onClick={onOpenBenefits}
+              title="Trader Benefits"
+              aria-label="Trader Benefits"
+            >
+              <Icon name="shieldCheck" size={17} />
+            </button>
+          )}
           <button
             type="button"
             className={`${s.iconBtn} ${chartOn ? s.iconOn : ''}`}

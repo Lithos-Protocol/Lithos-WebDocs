@@ -111,6 +111,8 @@
 .iconBtn:hover { color: #e2d8ff; background: rgba(183, 166, 250, .08); }
 .iconBtn:active { transform: scale(.9); transition-duration: .06s; }
 .iconOn { color: #d8ceff; background: rgba(183, 166, 250, .1); }
+.iconBenefit { color: #90ceff; }
+.iconBenefit:hover { color: #e3f3ff; background: rgba(116, 202, 255, .12); }
 .gearDot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--ask); box-shadow: 0 0 0 2px var(--card); }
 
 /* Dropdown menu (shared by app bar, pool More, position card overflow) */
@@ -642,7 +644,6 @@
 .filterGroup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .benefitsBtn { display: inline-flex; align-items: center; gap: 6px; height: 33px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 550; color: #a8d8ff; border: 1px solid rgba(116, 202, 255, .28); background: rgba(116, 202, 255, .06); white-space: nowrap; transition: color var(--fast), border-color var(--fast), background-color var(--fast); }
 .benefitsBtn:hover { color: #e3f3ff; border-color: rgba(116, 202, 255, .5); background: rgba(116, 202, 255, .11); }
-.swapToolsRow { display: flex; justify-content: center; }
 
 /* LP & Trader Benefits modals */
 .benefitSec { display: grid; gap: 7px; }

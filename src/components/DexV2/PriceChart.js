@@ -59,6 +59,7 @@ export default function PriceChart({
   showMetrics = false,
   rangeBand = null,
   limitPrice = null,
+  headerAction = null,
 }) {
   const [range, setRange] = useState('1D');
   const [metric, setMetric] = useState('price'); // 'price' | 'volume' | 'liquidity' | 'fees'
@@ -282,6 +283,7 @@ export default function PriceChart({
           </div>
 
           <div className={s.chartControls}>
+            {headerAction}
             {showMetrics && (
               <Seg
                 label="Chart metric"

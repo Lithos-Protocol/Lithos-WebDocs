@@ -46,6 +46,13 @@ const KIND_COLORS = {
   // The flush's teal, striped: a token/token pool flush.
   'lithosdex-t2t-flush': '#0d9488',
   'ergodex-batch': '#f472b6',
+  // LithosDex V2: shades of indigo and violet. The settlement chain covers the producer split, the batches and the
+  // sweep; its hub flush is darker, as for V1. Rollup fee work is violet, the auction sweep striped.
+  'lithosdex-v2-settlement': '#6366f1',
+  'lithosdex-v2-flush': '#4338ca',
+  'lithosdex-v2-fees': '#a78bfa',
+  'lithosdex-v2-auction-resale': '#7c3aed',
+  'lithosdex-v2-auction-sweep': '#7c3aed',
   'storage-rent': '#fb923c',
   // The arb stage's kinds.
   arb: '#c43e00', // a pool cycle through ErgoDEX pools; an older client sends every arb leg as this
@@ -73,7 +80,7 @@ const colorOf = (kind) => KIND_COLORS[kind] ?? FALLBACK;
 
 /** Kinds drawn striped, told apart from a kind of the same hue by pattern. */
 const STRIPED = new Set(['lithosdex-t2t-batch', 'lithosdex-t2t-flush', 'difficulty-forward', 'storage-rent', 'fraud-proof',
-  'holding-topup', 'sigmafi-zc-refresh', 'sigmafi-zc-pull', 'sigmafi-zc-wrap-refresh']);
+  'holding-topup', 'sigmafi-zc-refresh', 'sigmafi-zc-pull', 'sigmafi-zc-wrap-refresh', 'lithosdex-v2-auction-sweep']);
 /** A kind's CSS background: its colour, striped for the kinds above. The cube draws its own stripes. */
 const paintOf = (kind) => (STRIPED.has(kind) ? stripes(colorOf(kind)) : colorOf(kind));
 
@@ -93,6 +100,11 @@ const KIND_LABELS = {
   'lithosdex-flush': 'LithosDex flush',
   'lithosdex-t2t-flush': 'LithosDex token/token flush',
   'ergodex-batch': 'ErgoDEX batch',
+  'lithosdex-v2-settlement': 'LithosDex V2 settlement',
+  'lithosdex-v2-flush': 'LithosDex V2 flush',
+  'lithosdex-v2-fees': 'LithosDex V2 rollup fees',
+  'lithosdex-v2-auction-resale': 'LithosDex V2 auction resale',
+  'lithosdex-v2-auction-sweep': 'LithosDex V2 auction sweep',
   'storage-rent': 'storage rent',
   arb: 'arb',
   'arb-lithosdex': 'arb · LithosDex',

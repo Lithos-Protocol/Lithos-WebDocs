@@ -25,12 +25,14 @@ import {
   fmtRaw,
   parseRaw,
   poolApr,
+  rawToInputStr,
   poolFees,
   routingLpMaxBps,
   shortId,
   toNum,
 } from './math';
 import { VolatilityLine } from './presets';
+import { RoundTripRows, depositBudget, refusesShares } from './RoundTrip';
 import s from './dexv2.module.css';
 
 const SCALE_PRESETS = [25, 50, 75, 125, 150, 200];
@@ -39,6 +41,8 @@ const SCALE_PRESETS = [25, 50, 75, 125, 150, 200];
 function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, onSwitchAdd }) {
   const [selectedId, setSelectedId] = useState(() => provisions[0]?.provisionBoxId || '');
   const [scalePct, setScalePct] = useState(125);
+  // A share count taken from the check's suggestion, until the size is changed again
+  const [sharesOverride, setSharesOverride] = useState(null);
   const [check, setCheck] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -54,10 +58,17 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
   const pctNum = Math.max(10, Math.min(500, Math.round(Number(scalePct) || 100)));
   const newShares = useMemo(() => {
     if (curShares <= 0n) return 0n;
+    if (sharesOverride != null) return sharesOverride;
     const raw = (curShares * BigInt(pctNum)) / 100n;
     return raw > 0n ? raw : 1n;
-  }, [curShares, pctNum]);
+  }, [curShares, pctNum, sharesOverride]);
+  const pickPct = (v) => {
+    setSharesOverride(null);
+    setScalePct(v);
+  };
   const deltaShares = newShares - curShares;
+  // The target as a percentage of the current size, to two places once a suggested count replaces the slider's
+  const shownPct = sharesOverride != null && curShares > 0n ? Number((newShares * 10000n) / curShares) / 100 : pctNum;
   const unchanged = !prov || deltaShares === 0n;
 
   const localEst = useMemo(() => {
@@ -85,7 +96,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
       api
         .checkHubOp(
           'resize',
-          { poolId: pool.poolId, provisionBoxId: prov.provisionBoxId, shares: String(newShares) },
+          { poolId: pool.poolId, provisionBoxId: prov.provisionBoxId, shares: String(newShares), ...depositBudget(st, pool) },
           { signal: ac.signal },
         )
         .then((res) => setCheck(res))
@@ -126,8 +137,9 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
   const shortX = growing && st.wallet && deltaX > (st.balances[pool.tokenX] ?? 0n);
   const shortY = growing && st.wallet && deltaY > (st.balances[pool.tokenY] ?? 0n);
 
+  const refused = growing && refusesShares(check);
   const handleResize = async () => {
-    if (unchanged || shortX || shortY) return;
+    if (unchanged || shortX || shortY || refused) return;
     setBusy(true);
     setErr(null);
     try {
@@ -141,7 +153,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
         growing ? 'Liquidity increased' : 'Liquidity reduced',
         `Tx ${shortId(res.txId)}${hasAccrued ? ' · accrued fees claimed' : ''}`,
       );
-      setScalePct(100);
+      pickPct(100);
       await dx.refresh();
     } catch (e) {
       setErr(e?.message || 'Resize failed.');
@@ -161,7 +173,10 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
             id="pool-prov-sel"
             className={s.provSelect}
             value={prov.provisionBoxId}
-            onChange={(e) => setSelectedId(e.target.value)}
+            onChange={(e) => {
+              setSharesOverride(null);
+              setSelectedId(e.target.value);
+            }}
           >
             {provisions.map((p) => (
               <option key={p.provisionBoxId} value={p.provisionBoxId}>
@@ -176,7 +191,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
         <div className={s.resizeHead}>
           <strong>Target position size</strong>
           <span className={s.resizePctBadge}>
-            {pctNum}% {pctNum === 100 ? '(no change)' : pctNum > 100 ? `(+${pctNum - 100}%)` : `(−${100 - pctNum}%)`}
+            {shownPct}% {shownPct === 100 ? '(no change)' : shownPct > 100 ? `(+${Math.round((shownPct - 100) * 100) / 100}%)` : `(−${Math.round((100 - shownPct) * 100) / 100}%)`}
           </span>
         </div>
         <input
@@ -186,7 +201,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
           max={300}
           step={5}
           value={Math.min(300, pctNum)}
-          onChange={(e) => setScalePct(Number(e.target.value))}
+          onChange={(e) => pickPct(Number(e.target.value))}
           aria-label="Target provision percentage"
         />
         <div className={s.scalePills}>
@@ -195,7 +210,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
               key={p}
               type="button"
               className={`${s.scalePill} ${pctNum === p ? s.scalePillOn : ''}`}
-              onClick={() => setScalePct(p)}
+              onClick={() => pickPct(p)}
             >
               {p}%
             </button>
@@ -210,7 +225,7 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
             min={10}
             max={500}
             value={scalePct}
-            onChange={(e) => setScalePct(e.target.value)}
+            onChange={(e) => pickPct(e.target.value)}
           />
         </div>
       </div>
@@ -252,10 +267,14 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
         )}
       </dl>
 
+      {growing && (
+        <RoundTripRows check={check} tokX={tokX} tokY={tokY} decX={decX} decY={decY} onUseShares={setSharesOverride} />
+      )}
+
       <button
         type="button"
-        className={`${s.cta} ${shortX || shortY ? s.ctaBad : ''}`}
-        disabled={busy || unchanged || shortX || shortY}
+        className={`${s.cta} ${shortX || shortY || refused ? s.ctaBad : ''}`}
+        disabled={busy || unchanged || shortX || shortY || refused}
         onClick={handleResize}
       >
         <span>
@@ -267,8 +286,10 @@ function FullRangeResizePanel({ pool, provisions, tokX, tokY, decX, decY, st, on
                 ? `Not enough ${tokX.ticker}`
                 : shortY
                   ? `Not enough ${tokY.ticker}`
-                  : growing
-                    ? `Increase to ${pctNum}%`
+                  : refused
+                    ? 'Returns nothing at once'
+                    : growing
+                    ? `Increase to ${shownPct}%`
                     : `Reduce to ${pctNum}%`}
         </span>
       </button>
@@ -607,6 +628,8 @@ function PoolDetailView({ st }) {
 
   // Full-range deposit state
   const [depXStr, setDepXStr] = useState('');
+  // A share count taken from the check's suggestion, until the amount is typed again
+  const [depShares, setDepShares] = useState(null);
   const [depCheck, setDepCheck] = useState(null);
 
   const moreRef = useRef(null);
@@ -646,12 +669,20 @@ function PoolDetailView({ st }) {
     const ry = big(pool.realY);
     const supply = big(pool.liveSupply || 1_000_000_000_000n);
     if (rx <= 0n || ry <= 0n) return null;
-    const shares = (depXRaw * supply) / rx;
+    const shares = depShares ?? (depXRaw * supply) / rx;
     if (shares <= 0n) return null;
+    const amountX = (rx * shares + supply - 1n) / supply;
     const amountY = (ry * shares + supply - 1n) / supply;
     const sharePct = Number(shares) / Number(supply + shares);
-    return { shares, amountX: depXRaw, amountY, sharePct };
-  }, [pool, depXRaw]);
+    return { shares, amountX, amountY, sharePct };
+  }, [pool, depXRaw, depShares]);
+  const depRefused = refusesShares(depCheck);
+  const applyDepShares = (shares) => {
+    const rx = big(pool.realX);
+    const supply = big(pool.liveSupply || 1_000_000_000_000n);
+    setDepShares(shares);
+    setDepXStr(rawToInputStr((rx * shares + supply - 1n) / supply, decX, decX));
+  };
 
   useEffect(() => {
     if (tab !== 'add' || !pool || pool.kind !== 'full-range' || !depEst) {
@@ -661,7 +692,7 @@ function PoolDetailView({ st }) {
     const ac = new AbortController();
     const t = setTimeout(() => {
       api
-        .checkHubOp('deposit', { poolId: pool.poolId, shares: String(depEst.shares) }, { signal: ac.signal })
+        .checkHubOp('deposit', { poolId: pool.poolId, shares: String(depEst.shares), ...depositBudget(st, pool) }, { signal: ac.signal })
         .then((r) => setDepCheck(r))
         .catch(() => setDepCheck(null));
     }, 220);
@@ -908,7 +939,10 @@ function PoolDetailView({ st }) {
                       inputMode="decimal"
                       placeholder="0"
                       value={depXStr}
-                      onChange={(e) => setDepXStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                      onChange={(e) => {
+                        setDepShares(null);
+                        setDepXStr(e.target.value.replace(/[^0-9.]/g, ''));
+                      }}
                     />
                     <span className={s.tokenChipStatic}>
                       <TokenIcon id={pool.tokenX} ticker={tokX.ticker} size={22} />
@@ -988,10 +1022,12 @@ function PoolDetailView({ st }) {
                   )}
                 </dl>
 
+                <RoundTripRows check={depCheck} tokX={tokX} tokY={tokY} decX={decX} decY={decY} onUseShares={applyDepShares} />
+
                 <button
                   type="button"
-                  className={s.cta}
-                  disabled={!st.connected || (st.hasKey && (!depEst || busy === 'deposit'))}
+                  className={`${s.cta} ${depRefused ? s.ctaBad : ''}`}
+                  disabled={!st.connected || (st.hasKey && (!depEst || depRefused || busy === 'deposit'))}
                   onClick={() => {
                     if (!st.hasKey) return dx.openSettings();
                     runHubAction('deposit', { shares: String(depEst.shares) }, 'Liquidity added');
@@ -1002,7 +1038,9 @@ function PoolDetailView({ st }) {
                       ? 'Connect your client'
                       : busy === 'deposit'
                         ? 'Depositing…'
-                        : depEst
+                        : depRefused
+                          ? 'Returns nothing at once'
+                          : depEst
                           ? 'Add liquidity'
                           : 'Enter an amount'}
                   </span>

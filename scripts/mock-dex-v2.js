@@ -21,6 +21,8 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT || 9000);
 const BLOCK_MS = process.env.BLOCK_MS !== undefined ? Number(process.env.BLOCK_MS) : 9000;
 const REQUIRED_KEY = process.env.MOCK_API_KEY || null;
+// Basis points by which a pair's best output-0 pool, quoted alone, beats the listed fill (0 = none does)
+const DEEPER_POOL_BPS = BigInt(process.env.MOCK_DEEPER_POOL_BPS || 0);
 
 const MIN_FEE = 1_000_000n;
 const MIN_RENT = 10_000_000n;
@@ -1640,6 +1642,65 @@ async function sigmaAuctionRoute(req, path) {
   return [200, { txId: nextHex('sigma'), outcome: 'accepted' }];
 }
 
+
+/**
+ * The client's deposit round trip (LD2Custody.roundTrip): what added shares pay per side, what redeeming
+ * them at once returns, and a share count within the budget that loses under 10 bps (betterDepositShares).
+ */
+const MATERIAL_LOSS_BPS = 10n;
+function roundTripOf(realX, realY, supply, shares) {
+  const prop = (r, d, sup) => { const v = r * d; return v > 0n ? (v + sup - 1n) / sup : v / sup; };
+  const paidX = prop(realX, shares, supply);
+  const paidY = prop(realY, shares, supply);
+  const after = supply + shares;
+  const returnX = -prop(realX + paidX, -shares, after);
+  const returnY = -prop(realY + paidY, -shares, after);
+  const bps = (l, pd) => (pd <= 0n || l <= 0n ? 0n : (l * 10000n + pd - 1n) / pd);
+  const rt = { shares, paidX, paidY, returnX, returnY, lossX: paidX - returnX, lossY: paidY - returnY };
+  rt.lossBpsX = bps(rt.lossX, paidX);
+  rt.lossBpsY = bps(rt.lossY, paidY);
+  rt.zeroReturn = (paidX > 0n && returnX === 0n) || (paidY > 0n && returnY === 0n);
+  rt.material = (rt.lossBpsX > rt.lossBpsY ? rt.lossBpsX : rt.lossBpsY) >= MATERIAL_LOSS_BPS;
+  return rt;
+}
+function betterShares(realX, realY, supply, shares, budgetX, budgetY) {
+  const ok = (rt) => !rt.zeroReturn && !rt.material;
+  const fits = (rt) => (budgetX == null || rt.paidX <= budgetX) && (budgetY == null || rt.paidY <= budgetY);
+  if (ok(roundTripOf(realX, realY, supply, shares))) return null;
+  const gcd = (a, b) => (b === 0n ? a : gcd(b, a % b));
+  const sides = [realX, realY].filter((r) => r > 0n);
+  const step = sides.map((r) => supply / gcd(supply, r)).reduce((a, b) => (a / gcd(a, b)) * b, 1n);
+  const minPaid = (10000n + MATERIAL_LOSS_BPS - 2n) / (MATERIAL_LOSS_BPS - 1n);
+  const cands = [];
+  if ((shares / step) * step > 0n) cands.push((shares / step) * step);
+  cands.push(sides.map((r) => ((minPaid - 1n) * supply) / r + 1n).reduce((a, b) => (a > b ? a : b), shares + 1n));
+  const dist = (c) => (c > shares ? c - shares : shares - c);
+  const best = cands.map((c) => roundTripOf(realX, realY, supply, c)).filter((rt) => ok(rt) && fits(rt))
+    .sort((a, b) => (dist(a.shares) < dist(b.shares) ? -1 : 1))[0];
+  return best ? best.shares : null;
+}
+function roundTripJson(rt) {
+  const out = {};
+  for (const [k, v] of Object.entries(rt)) out[k] = typeof v === 'bigint' ? String(v) : v;
+  return out;
+}
+function protectionOf(pool, extra, held, body) {
+  const rt = roundTripOf(pool.realX, pool.realY, pool.liveSupply, extra);
+  const budget = (k) => (body[k] != null && body[k] !== '' ? BigInt(body[k]) : null);
+  const n = betterShares(pool.realX, pool.realY, pool.liveSupply, extra, budget('budgetX'), budget('budgetY'));
+  const warnings = [];
+  for (const [side, paid, back, bps] of [['X', rt.paidX, rt.returnX, rt.lossBpsX], ['Y', rt.paidY, rt.returnY, rt.lossBpsY]]) {
+    if (paid > 0n && back === 0n) warnings.push(`Redeemed at once, these shares would return none of the ${paid} raw ${side} they pay in: the client refuses them`);
+    else if (bps >= MATERIAL_LOSS_BPS) warnings.push(`Redeemed at once, these shares would return ${paid - back} raw ${side} less than they pay in (${(Number(bps) / 100).toFixed(2)}%)`);
+  }
+  return {
+    roundTrip: roundTripJson(rt),
+    materialLossBps: String(MATERIAL_LOSS_BPS),
+    warnings,
+    ...(n != null ? { suggestedShares: String(held + n), suggestedRoundTrip: roundTripJson(roundTripOf(pool.realX, pool.realY, pool.liveSupply, n)) } : {}),
+  };
+}
+
 async function handle(req, url) {
   const method = req.method;
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -2278,6 +2339,26 @@ async function handle(req, url) {
     if (!routed) throw httpErr(422, 'No executable quote on this pair');
 
     const detail = summarizeLegs(routed.legs, tokenIn, tokenOut, amountIn, routed.totalOut, isProtected);
+    const slippageBps = BigInt(body.slippageBps ?? 50);
+    if (slippageBps < 0n || slippageBps > 10000n) throw httpErr(400, 'slippageBps must be between 0 and 10000');
+    const bestOut = isProtected ? (routed.totalOut * (10000n + DEEPER_POOL_BPS)) / 10000n : routed.totalOut;
+    const entered = body.minOutput != null ? parseRaw(body.minOutput, 'minOutput') : 0n;
+    const fromBest = (bestOut * (10000n - slippageBps)) / 10000n;
+    const suggestedMin = [1n, fromBest, entered].reduce((a, b) => (a > b ? a : b));
+    const protection = isProtected
+      ? {
+          alternatives: [],
+          bestExecutableOut: String(bestOut),
+          slippageBps: Number(slippageBps),
+          suggestedMinOutput: String(suggestedMin),
+          warnings: [
+            ...(routed.totalOut < suggestedMin
+              ? [`Through the listed venues this order fills ${routed.totalOut}, under the suggested minimum ${suggestedMin}`]
+              : []),
+            ...(fallbackHeight > 0 ? ['From its fallback height any executor may fill this order at minOutput'] : []),
+          ],
+        }
+      : {};
     return [
       200,
       {
@@ -2287,6 +2368,7 @@ async function handle(req, url) {
         amountIn: String(amountIn),
         amountOut: String(routed.totalOut),
         ...detail,
+        ...protection,
         lithosExecFeeErg: String(lithosExecFeeErg),
         lithosExecFeeLit: String(lithosExecFeeLit),
         publicExecFeeErg: String(publicExecFeeErg),
@@ -2765,6 +2847,7 @@ async function handle(req, url) {
       if (shares <= 0n) throw httpErr(400, 'shares must be positive');
       const amountX = (pool.realX * shares + pool.liveSupply - 1n) / pool.liveSupply;
       const amountY = (pool.realY * shares + pool.liveSupply - 1n) / pool.liveSupply;
+      const guard = protectionOf(pool, shares, 0n, body);
       if (isCheck) {
         return [
           200,
@@ -2777,10 +2860,11 @@ async function handle(req, url) {
             accruedX: '0',
             accruedY: '0',
             minerFeeNanoErg: String(MIN_FEE),
-            warnings: [],
+            ...guard,
           },
         ];
       }
+      if (guard.roundTrip.zeroReturn) throw httpErr(422, 'Redeemed at once, these shares would return none of an asset they pay in: add more shares');
       debitWallet('ERG', (pool.tokenX === 'ERG' ? amountX : 0n) + 2n * MIN_FEE);
       if (pool.tokenX !== 'ERG') debitWallet(pool.tokenX, amountX);
       debitWallet(pool.tokenY, amountY);
@@ -2917,10 +3001,13 @@ async function handle(req, url) {
         }
         const amountX = (prPool.realX * absDelta) / prPool.liveSupply;
         const amountY = (prPool.realY * absDelta) / prPool.liveSupply;
+        const guard = delta > 0n ? protectionOf(prPool, delta, pr.shares, body) : { warnings: [] };
+        if (!isCheck && guard.roundTrip?.zeroReturn) throw httpErr(422, 'Redeemed at once, these shares would return none of an asset they pay in: add more shares');
         if (isCheck) {
           return [
             200,
             {
+              ...guard,
               poolId: prPool.poolId,
               poolBoxId: prPool.poolBoxId,
               shares: String(newShares),
@@ -2930,7 +3017,7 @@ async function handle(req, url) {
               accruedX: String(pr.accruedX),
               accruedY: String(pr.accruedY),
               minerFeeNanoErg: String(MIN_FEE),
-              warnings: [],
+              warnings: guard.warnings,
             },
           ];
         }

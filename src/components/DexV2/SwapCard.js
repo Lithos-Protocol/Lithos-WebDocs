@@ -54,6 +54,8 @@ export const LIMIT_DEFAULTS = {
   minInterval: 1,
 };
 
+const maxRaw = (a, b) => (a > b ? a : b);
+
 const LIMIT_OFFSETS = [
   ['market', 'Market', 0],
   ['p1', '+1%', 0.01],
@@ -264,7 +266,8 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
             />
             <p className={s.popNote}>
               {cfg.fallback > 0
-                ? `Adds the ${fmtNanoErg(st.params.publicExecFeeErg)} ERG public fee to single-pair protected orders. `
+                ? `Adds the ${fmtNanoErg(st.params.publicExecFeeErg)} ERG public fee to single-pair protected orders. ` +
+                  'A public fill only has to pay the minimum received: it skips the price drop check. '
                 : ''}
               Suggested is about three times the recent wait for a Lithos block.
             </p>
@@ -940,6 +943,7 @@ export default function SwapCard({
                   protected: true,
                   feeTier: cfg.tier,
                   publicFallbackHeight: cfg.fallback > 0 ? st.height + cfg.fallback : 0,
+                  slippageBps: Math.round(cfg.slippage * 10000),
                 },
                 { signal: ac.signal },
               )
@@ -1100,6 +1104,9 @@ export default function SwapCard({
             venues: dirProt.venues || legs.map((l) => l.poolId),
             routeKind: 'direct',
             routeSummary,
+            // Best full-size fill over the pair's output-0 pools, each quoted alone, less the slippage
+            suggestedMinRaw: dirProt.suggestedMinOutput != null ? big(dirProt.suggestedMinOutput) : null,
+            bestExecutableOutRaw: dirProt.bestExecutableOut != null ? big(dirProt.bestExecutableOut) : null,
           };
         }
 
@@ -1196,7 +1203,7 @@ export default function SwapCard({
       ? activeQuote.minOutRaw
       : tradeKind === 'twap'
         ? activeQuote.minOutTotalRaw
-        : lessSlippage(activeQuote.amountOutRaw, cfg.slippage)
+        : maxRaw(lessSlippage(activeQuote.amountOutRaw, cfg.slippage), activeQuote.suggestedMinRaw ?? 0n)
     : 0n;
 
   // Balance & fee sufficiency check
@@ -1694,7 +1701,18 @@ export default function SwapCard({
   const suggestTwap =
     tradeKind === 'swap' && live && hasDirectPool && !cfg.direct &&
     (tradeErg >= 100 || (impactBpsNow != null && impactBpsNow > 300));
-  const chainWarnings = tradeKind === 'swap' && mode === 'protected' && live ? activeQuote.warnings || [] : [];
+  // A shallow pool with the better starting rate can stand in front of a deeper one: the minimum follows the deeper
+  const listedShort =
+    tradeKind === 'swap' && mode === 'protected' && live && activeQuote.bestExecutableOutRaw != null &&
+    activeQuote.amountOutRaw < minOutRaw
+      ? `The listed pools fill this at ${fmtRaw(activeQuote.amountOutRaw, decOut)} ${tokOut.ticker}, but another pool ` +
+        `on this pair returns ${fmtRaw(activeQuote.bestExecutableOutRaw, decOut)} ${tokOut.ticker} for the full amount. ` +
+        `The minimum follows that quote, so the order waits for a Lithos block that can pay it.`
+      : null;
+  const chainWarnings = [
+    ...(tradeKind === 'swap' && mode === 'protected' && live ? activeQuote.warnings || [] : []),
+    ...(listedShort ? [listedShort] : []),
+  ];
 
   const impactFrac = live && activeQuote.priceImpactBps != null ? activeQuote.priceImpactBps / 10000 : null;
   const singletonOffline = st.connected && !st.singletonOnline;

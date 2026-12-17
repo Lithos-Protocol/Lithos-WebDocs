@@ -185,15 +185,16 @@ The eight sources and what they ship as:
 |---|---|---|---|
 | `rollups` | on | 5 | Non-Interactive Share Proof (NISP) submissions, phase transforms, fraud proofs and payouts |
 | `emissions` | on | 20 | Clear and Activate on the collateral queue. Activates alone stop at [`emission.candidateActivates`](./emission.mdx#queue-work-in-your-own-blocks) |
-| `lithosdex` | on | 40 | LithosDex order executions on pools of either kind, their placements and the closing flush |
+| `lithosdex` | on | 20 | V1 LithosDex order executions on pools of either kind, their placements and the closing flush |
 | `ergodex` | on | 40 | ErgoDEX swaps, deposits and redemptions on ERG/token and token/token pools, and Machina Finance fills, including ancestors |
 | `forwards` | on | 10 | Difficulty forward recordings and settlements |
 | `sigmafi` | on | 20 | [SigmaFi ZC Standard batching](./batching.mdx#sigmafi-bond-liquidations): offer matches, packed liquidations/refunds/refreshes (up to 20 boxes per tx), share/wrap mints and pulls |
 | `arb` | on, asked only while `batching.arb.enabled` is on, which ships on | 150 | [Arbitrage cycles](./batching.mdx#arbitrage-in-your-own-blocks), [Machina fills through LithosDex](./batching.mdx#machina-orders-through-lithosdex), [Machina token/token grids](./batching.mdx#machina-tokentoken-grids), and [SigmaFi ZC collateral arbitrage](./batching.mdx#sigmafi-zc-collateral-arbitrage) |
 | `rent` | on | 8 | Storage rent collection |
 
-`maxBytes` ships at 262144 for all but `arb`, which ships at 491520. `maxCost` ships at 1000000 for all
-but `rent`, which ships at 2000000, and `arb`, which ships at 3000000. The `arb` source has the most
+`maxBytes` ships at 262144 for all but `lithosdex`, which ships at 131072, and `arb`, which ships at 491520.
+`maxCost` ships at 1000000 for all but `lithosdex`, which ships at 500000, `rent`, which ships at 2000000,
+and `arb`, which ships at 3000000. The `arb` source has the most
 slots because each swap of a cycle takes one, and most blocks leave much of their space unused. The
 `sigmafi` source has as many slots as `batching.sigmafi.maxOrdersPerBlock`, so a liquidation that has to
 be split keeps every bond, even one bond per transaction.

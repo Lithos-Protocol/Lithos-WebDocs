@@ -80,6 +80,7 @@ Switch the card header to **TWAP** to split a large order into equal chunks acro
 - **Chunks:** choose `6`, `12`, `24` (default), `48` or custom (`1–720`).
 - **Min interval:** minimum blocks between chunk fills (`1`, `5`, `15`, `30`, or custom).
 - One chunk fills per eligible Lithos block, paying one Lithos execution fee per chunk.
+- **Floor:** every chunk has a fixed minimum, `5%` below the quote by default (see [Swap settings](#swap-settings)). While the price is below it, chunks wait and **Your orders** shows the stream as waiting on its floor. They resume when the price recovers.
 - TWAP orders are always **Protected** (no public fallback). Streaming reduces price impact on thin pools and lets opposing trades cross your chunks at the CoW midpoint.
 
 ## Swap settings
@@ -88,7 +89,8 @@ Select the sliders icon on the Swap card to adjust your defaults (a lavender dot
 
 | Setting | Default | What it controls |
 |---|---|---|
-| **Slippage tolerance** | `0.5%` | Sets `minOutput = quote × (1 − slippage)` on swaps and TWAP chunks |
+| **Slippage tolerance** | `0.5%` | Sets `minOutput = quote × (1 − slippage)` on swaps |
+| **TWAP floor** | `5%` | How far below the quote a TWAP chunk may still fill: `2%`, `5%`, `10%` or custom |
 | **Lithos fee** | `ERG` (`0.022 ERG`) | Switch to **LIT** (`0.010 ERG + ~0.010 ERG in LIT`, quoted with a 4% cushion) to save ~9% on protected swaps, limits and TWAP |
 | **Swap expiry** | `1 day` (`720` blocks) | After this height, the order cannot fill and anyone can return the funds to your wallet |
 | **Max price drop** *(Advanced)* | `2%` (`200 bps`) | Maximum allowed drop below the previous block's confirmed pool price (`maxDropBps`) |

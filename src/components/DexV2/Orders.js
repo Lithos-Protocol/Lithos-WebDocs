@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as api from './api';
 import { dx } from './store';
 import { Icon, PairIcons, Pager, usePaged } from './ui';
-import { big, blocksToTime, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, shortId, toNum } from './math';
+import { big, blocksToTime, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, MIN_FEE_NANO, shortId, toNum } from './math';
 import s from './dexv2.module.css';
 
 const STEPS = ['Placed', 'Confirmed', 'Filled'];
@@ -20,7 +20,38 @@ function expiryHint(o, height) {
   return ` · exp ${blocksToTime(o.expiryHeight - height)}`;
 }
 
-function statusText(o, tokIn, tokOut, height, tokens) {
+/** What each live stream's next chunk would get now, by order ID, for the 10 newest. Quoted again each block. */
+function useChunkQuotes(orders, height) {
+  const [quotes, setQuotes] = useState({});
+  const streams = orders
+    .filter((o) => o.orderKind === 'stream' && (o.status === 'open' || o.status === 'filling') && big(o.chunkIn) > 0n)
+    .slice(0, 10);
+  const key = streams.map((o) => o.orderId).join();
+  useEffect(() => {
+    if (!streams.length) return undefined;
+    const ac = new AbortController();
+    streams.forEach((o) => {
+      api
+        .checkStream(
+          {
+            tokenIn: o.tokenIn,
+            tokenOut: o.tokenOut,
+            amountIn: String(o.chunkIn),
+            minOutput: o.tokenOut === 'ERG' ? String(MIN_FEE_NANO) : '1',
+            chunks: 1,
+            venues: o.venues,
+          },
+          { signal: ac.signal },
+        )
+        .then((plan) => setQuotes((q) => ({ ...q, [o.orderId]: plan.estimatedChunkOut })))
+        .catch(() => {});
+    });
+    return () => ac.abort();
+  }, [key, height]);
+  return quotes;
+}
+
+function statusText(o, tokIn, tokOut, height, tokens, chunkQuote) {
   const decIn = decimalsOf(tokIn);
   const decOut = decimalsOf(tokOut);
 
@@ -62,8 +93,10 @@ function statusText(o, tokIn, tokOut, height, tokens) {
     const recv = big(o.filledAmountOut) > 0n ? ` · ${fmtRaw(o.filledAmountOut, decOut)} ${tokOut.ticker} received` : '';
     if (o.status === 'pending') return `Confirming TWAP · ${total} chunks`;
     if (o.status === 'open' || o.status === 'filling') {
-      const wait =
-        o.nextFillHeight && height && o.nextFillHeight > height
+      const underFloor = chunkQuote != null && big(chunkQuote) < big(o.chunkMinOut);
+      const wait = underFloor
+        ? ` · waiting on its floor, ${fmtRaw(chunkQuote, decOut)} of ${fmtRaw(o.chunkMinOut, decOut)} ${tokOut.ticker} a chunk`
+        : o.nextFillHeight && height && o.nextFillHeight > height
           ? ` · next at #${o.nextFillHeight.toLocaleString('en-US')}`
           : ' · waiting for Lithos block';
       return `${filled}/${total} chunks filled${recv}${wait}`;
@@ -108,6 +141,7 @@ export default function Orders({ st }) {
   const [busyId, setBusyId] = useState(null);
   const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'limit' | 'stream' | 'done'
   const orders = st.orders || [];
+  const chunkQuotes = useChunkQuotes(orders, st.height);
 
   const isLiveStatus = (o) => o.status === 'pending' || o.status === 'open' || o.status === 'filling';
 
@@ -252,7 +286,7 @@ export default function Orders({ st }) {
                     </span>
                   )}
                 </strong>
-                <small>{statusText(o, tokIn, tokOut, st.height, st.tokens)}</small>
+                <small>{statusText(o, tokIn, tokOut, st.height, st.tokens, chunkQuotes[o.orderId])}</small>
               </div>
 
               {isStream ? (

@@ -261,6 +261,15 @@ Follow the same precedence rules as `LD2ChainPlanner.scala` and the reference Li
    - **LIT execution fee cushion:** When quoting the LIT fee tier, verify that listed `ERG/LIT` midpoint ERG weight is `>= R4(14)` (`100 ERG`), compute `least = ceil(R4(12) * refY / refX)`, and add a **`+4%` (`400 bps`) cushion** (`least * 10400 / 10000 + 1`) so minor `ERG/LIT` price movement before the next Lithos block never leaves the order under-funded.
 :::
 
+### Quote protected orders after the opening arb
+
+A Lithos block with orders on a pair runs the pair's arbitrage batch first, then fills the orders. When two listed venues on the pair sit outside their combined fee band, quote on the reserves that arbitrage leaves:
+
+1. Plan the arbitrage that brings every listed venue on the pair back inside the band, and apply it to their reserves.
+2. Quote the order on the result, on every pair a chain visits.
+
+At the reserves before it, a small order can have no valid fill, because the batch's no-gap check fails. A larger order is quoted above what the block pays. `POST /dex/v2/orders/check`, `/streams/check`, `/limits/check` and `/chains/check` do this for you.
+
 ### Protected minimum: quote each slot-0 venue alone
 
 A batch trades at most one slot-0 venue (ErgoDEX kinds 2 and 3, the V1 hub kind 4). When a block lists more than one on a pair, `LD2_SettlementLogic` admits only the one with the best starting rate. A shallow pool with the better starting rate can then stand in front of a deeper pool that returns more for the whole trade.

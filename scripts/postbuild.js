@@ -7,7 +7,8 @@
  *
  *   1. Docusaurus emits assets under `build/assets/{js,css}`, so served through
  *      Play they land at /assets/assets/... — one level too deep. Move them up
- *      and rewrite the references.
+ *      and rewrite the references. `assets/images` stays where it is, so links
+ *      to it keep the doubled prefix.
  *   2. Play's `Assets` resolves a URL to a LITERAL file, and Docusaurus emits
  *      directory-index routes (`dex/liquidity/index.html`). The client's
  *      WebPanelController resolves /assets/dex/liquidity to that index.html, so
@@ -46,7 +47,7 @@ function lift(name) {
 lift('js');
 lift('css');
 
-/* ---------- 2. rewrite the doubled /assets/assets/ prefix ----------
+/* ---------- 2. rewrite the doubled prefix of js/ and css/ links ----------
    EVERY page, not just index/404. Each generated HTML file carries its own
    <link>/<script> tags pointing at /assets/assets/..., so patching only the two
    root files leaves every doc and app route with no CSS or JS once the folders
@@ -63,9 +64,10 @@ let filesPatched = 0;
 let refsPatched = 0;
 eachHtml(BUILD, (p) => {
   const before = fs.readFileSync(p, 'utf8');
-  if (!before.includes('/assets/assets/')) return;
-  const n = before.split('/assets/assets/').length - 1;
-  fs.writeFileSync(p, before.split('/assets/assets/').join('/assets/'));
+  const lifted = /\/assets\/assets\/(js|css)\//g;
+  const n = (before.match(lifted) || []).length;
+  if (!n) return;
+  fs.writeFileSync(p, before.replace(lifted, '/assets/$1/'));
   filesPatched++;
   refsPatched += n;
 });
@@ -123,18 +125,17 @@ for (const d of ['js', 'css']) {
   if (fs.existsSync(path.join(BUILD, 'assets', d))) problems.push(`build/assets/${d} still present`);
 }
 
-// No page may reference the old prefix, and every page must reference a stylesheet
-// that actually exists on disk — the failure mode is a silently unstyled site.
-let stale = 0;
-let missingCss = 0;
+// Every stylesheet, script and image a page links must exist on disk — the failure
+// mode is a silently unstyled page or a missing picture.
+const missing = new Map();
 eachHtml(BUILD, (p) => {
   const html = fs.readFileSync(p, 'utf8');
-  if (html.includes('/assets/assets/')) stale++;
-  const m = html.match(/href="\/assets\/(css\/[^"]+\.css)"/);
-  if (m && !fs.existsSync(path.join(BUILD, m[1]))) missingCss++;
+  for (const [, file] of html.matchAll(/(?:src|href)="?\/assets\/([^\s"'>?#]+\.(?:js|css|png|webp|svg|jpg|ico))/g)) {
+    if (!fs.existsSync(path.join(BUILD, decodeURIComponent(file)))) missing.set(file, path.relative(BUILD, p));
+  }
 });
-if (stale) problems.push(`${stale} page(s) still reference /assets/assets/`);
-if (missingCss) problems.push(`${missingCss} page(s) link a stylesheet that does not exist`);
+for (const [file, page] of [...missing].slice(0, 10)) problems.push(`${file} does not exist, linked from ${page}`);
+if (missing.size > 10) problems.push(`${missing.size - 10} more linked file(s) do not exist`);
 if (problems.length) {
   console.error('\npostbuild problems:');
   for (const p of problems) console.error(`  ! ${p}`);

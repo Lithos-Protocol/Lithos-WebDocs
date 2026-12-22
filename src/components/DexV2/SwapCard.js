@@ -36,6 +36,7 @@ import s from './dexv2.module.css';
 
 export const DEFAULTS = {
   slippage: 0.005,
+  twapFloor: 0.05,
   tier: 'erg',
   expiry: 720,
   maxDrop: 0.02,
@@ -125,6 +126,9 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
   const [custom, setCustom] = useState(() =>
     [0.001, 0.005, 0.01].includes(cfg.slippage) ? '' : String(+(cfg.slippage * 100).toFixed(2)),
   );
+  const [customFloor, setCustomFloor] = useState(() =>
+    [0.02, 0.05, 0.1].includes(cfg.twapFloor) ? '' : String(+(cfg.twapFloor * 100).toFixed(2)),
+  );
   const set = (k, v) => onChange({ ...cfg, [k]: v });
   const recFallback = Math.max(1, Math.round(st.recommendedFallbackBlocks || 30));
   const fallbackOptions = [
@@ -149,6 +153,7 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
               className={s.quiet}
               onClick={() => {
                 setCustom('');
+                setCustomFloor('');
                 onChange(DEFAULTS);
               }}
             >
@@ -191,6 +196,41 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
             <span>%</span>
           </label>
         </div>
+      </div>
+
+      <div className={s.popSec}>
+        <span className={s.popLabel}>TWAP floor, below the quote</span>
+        <div className={s.popRow}>
+          <Seg
+            label="TWAP floor"
+            options={[
+              [0.02, '2%'],
+              [0.05, '5%'],
+              [0.1, '10%'],
+            ]}
+            value={customFloor ? null : cfg.twapFloor}
+            onChange={(v) => {
+              setCustomFloor('');
+              set('twapFloor', v);
+            }}
+          />
+          <label className={`${s.customIn} ${customFloor ? s.customOn : ''}`}>
+            <input
+              inputMode="decimal"
+              placeholder="Custom"
+              aria-label="Custom TWAP floor percentage"
+              value={customFloor}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^0-9.]/g, '');
+                setCustomFloor(v);
+                const f = parseFloat(v);
+                if (f > 0 && f < 50) set('twapFloor', f / 100);
+              }}
+            />
+            <span>%</span>
+          </label>
+        </div>
+        <p className={s.popNote}>Chunks wait while the price is below the floor.</p>
       </div>
 
       <div className={s.popSec}>
@@ -610,6 +650,7 @@ export default function SwapCard({
   });
 
   const seqRef = useRef(0);
+  const askedRef = useRef('');
 
   // If direct public swaps are enabled, force Swap mode (disable Limit & TWAP) and clear protected choice.
   useEffect(() => {
@@ -742,18 +783,26 @@ export default function SwapCard({
   useEffect(() => {
     if (reviewOpen) return undefined;
     if (!st.connected || tin === tout || debRaw <= 0n) {
+      askedRef.current = '';
       setQuoteState({ loading: false, error: null, pub: null, prot: null, twapPlan: null, limitPlan: null });
       return undefined;
     }
 
     if (tradeKind === 'limit' && debLimitMinOutRaw <= 0n) {
+      askedRef.current = '';
       setQuoteState({ loading: false, error: null, pub: null, prot: null, twapPlan: null, limitPlan: null });
       return undefined;
     }
 
     const mySeq = ++seqRef.current;
     const ac = new AbortController();
-    setQuoteState((prev) => ({ ...prev, loading: true, error: null }));
+    // A pool refresh quotes the same trade again: the quote on screen stays usable until the new one lands
+    const asked = JSON.stringify([
+      String(debRaw), String(debLimitMinOutRaw), tin, tout, tradeKind, cfg, twap.chunks, twap.minInterval, limitCfg,
+    ]);
+    const requote = askedRef.current === asked;
+    askedRef.current = asked;
+    if (!requote) setQuoteState((prev) => ({ ...prev, loading: true, error: null }));
 
     // Resolve explicit venues when no full-range pool (nor V1 hub on ERG/LIT) exists on the pair,
     // so Limit orders & TWAP also work on CL-only and Mew/external pairs!
@@ -887,7 +936,7 @@ export default function SwapCard({
           }
           const chunkOutRaw = big(plan.estimatedChunkOut);
           const totalOutRaw = big(plan.estimatedTotalOut);
-          const wantedMin = lessSlippage(totalOutRaw, cfg.slippage);
+          const wantedMin = lessSlippage(totalOutRaw, cfg.twapFloor);
           const chunkMinOutRaw = ((wantedMin < floorOut ? floorOut : wantedMin) + chunks - 1n) / chunks;
           const effFeeBps = plan.effectiveFeeBps ?? refFees.prot;
           const legList = plan.legs || [];
@@ -1139,6 +1188,7 @@ export default function SwapCard({
     cfg.maxDrop,
     cfg.expiry,
     cfg.slippage,
+    cfg.twapFloor,
     twap.chunks,
     twap.minInterval,
     limitCfg.expiryBlocks,

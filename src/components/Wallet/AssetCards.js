@@ -6,7 +6,7 @@ import { PairIcons } from './TokenIcon';
 import { PROVISION_ASSET_NAME } from './assetNames';
 import { nftLookupLink } from './assetLinks';
 import { Icon, Tag } from '../DexV2/ui';
-import { big, fmtPct, fmtPrice, fmtRaw, shortId, PROVISION_REFRESH_AGE_BLOCKS, REFRESH_AGE_BLOCKS } from '../DexV2/math';
+import { big, clPositionName, fmtPct, fmtPrice, fmtRaw, shortId, PROVISION_REFRESH_AGE_BLOCKS, REFRESH_AGE_BLOCKS } from '../DexV2/math';
 import { adaptBond } from '../SigmaFi/Zc/adapter';
 import { amtU, dateAt, durBoth, num } from '../SigmaFi/Zc/format';
 
@@ -19,7 +19,6 @@ import { amtU, dateAt, durBoth, num } from '../SigmaFi/Zc/format';
 const SIGMAFI = '/extensions/sigmafi';
 const V2 = '/dex/v2';
 export const V2_PROVISION_NAME = 'LithosDex V2 Provision';
-export const CL_POSITION_NAME = 'LithosDex V2 CL position';
 
 const ERG = { tokenId: 'ERG', ticker: 'ERG', decimals: 9 };
 const label = (t) => t?.ticker ?? t?.name ?? shortId(t?.tokenId ?? '', 4, 2);
@@ -69,13 +68,13 @@ const EDGE = {
 };
 
 /** A V2 CL position, whose owner unit carries the position's id, from `GET /dex/v2/positions` or a lookup. */
-export function clPosition(id, pos, tok, name) {
+export function clPosition(id, pos, tok) {
   const x = tok(pos.tokenX, pos.tokenXMeta), y = tok(pos.tokenY, pos.tokenYMeta);
   const [edge, tone] = EDGE[pos.rangeEdgeStatus] ?? (pos.inRange ? EDGE['in-range'] : EDGE['out-of-range-lower']);
   const prot = pos.policy?.[1] != null ? 10000 - Number(pos.policy[1]) : null;
   const pub = pos.policy?.[0] != null ? 10000 - Number(pos.policy[0]) : null;
   return {
-    kind: 'clPosition', id, x, y, pair: pairOf(x, y), title: pos.name || name || CL_POSITION_NAME, positionId: pos.positionId,
+    kind: 'clPosition', id, x, y, pair: pairOf(x, y), title: clPositionName(label(x), label(y)), positionId: pos.positionId,
     rowSub: `${pairOf(x, y)} · ${edge.toLowerCase()}`,
     edge, tone,
     range: pos.maxPrice > 0 ? `${fmtPrice(pos.minPrice)} to ${fmtPrice(pos.maxPrice)} ${label(y)} per ${label(x)}` : null,
@@ -231,7 +230,7 @@ function V2ProvisionCard({ a, onBack }) {
 
 function ClPositionCard({ a, onBack }) {
   return <>
-    <Head mark={<NftMark a={a} size={26} />} title={a.title} sub={`CL position · ${a.pair} · ${shortId(a.id, 6, 4)}`}
+    <Head mark={<NftMark a={a} size={26} />} title={a.title} sub={`Position NFT · ${shortId(a.id, 6, 4)}`}
       tag={onBack ? <Tag tone="ask">In custody</Tag> : <Tag tone={a.tone}>{a.edge}</Tag>} />
     <Rows rows={[a.range && ['Range', a.range], a.price && ['Price now', a.price], ['Reserves', a.reserves], ['Uncollected fees', a.fees],
       a.feeRates && ['Fees', a.feeRates], a.vsHold && ['Against holding', a.vsHold], a.refreshFrom && ['Refreshable from', block(a.refreshFrom)],

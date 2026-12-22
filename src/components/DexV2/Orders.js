@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import * as api from './api';
 import { dx } from './store';
 import { Icon, PairIcons, Pager, usePaged } from './ui';
-import { big, blocksToTime, decimalsOf, fmtNanoErg, fmtPrice, fmtRaw, MIN_FEE_NANO, shortId, toNum } from './math';
+import { againstQuote, readQuotes } from './quotes';
+import { big, blocksToTime, decimalsOf, fmtNanoErg, fmtPct, fmtPrice, fmtRaw, MIN_FEE_NANO, shortId, toNum } from './math';
 import s from './dexv2.module.css';
 
 const STEPS = ['Placed', 'Confirmed', 'Filled'];
@@ -133,6 +134,22 @@ function statusText(o, tokIn, tokOut, height, tokens, chunkQuote) {
   return 'Cancelled · funds returned';
 }
 
+/** The quote an order was placed at, beside how its fill compares. Empty without a saved quote. */
+function QuoteLine({ o, quote, tokOut }) {
+  const r = againstQuote(o, quote);
+  if (!r) return null;
+  const same = Math.abs(r.change) < 0.00005;
+  return (
+    <small className={s.quoteLine}>
+      Quoted {fmtRaw(r.quotedRaw, decimalsOf(tokOut))} {tokOut.ticker}
+      {r.whole ? '' : ' for the filled part'} ·{' '}
+      <b className={same ? '' : r.change > 0 ? s.good : s.bad}>
+        {same ? 'as quoted' : `${fmtPct(Math.abs(r.change), 2)} ${r.change > 0 ? 'better' : 'worse'}`}
+      </b>
+    </small>
+  );
+}
+
 /**
  * Live wallet orders, limit orders, TWAP streams, and implicit chained orders.
  * Shown only while the wallet has orders (or recent session orders).
@@ -142,6 +159,7 @@ export default function Orders({ st }) {
   const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'limit' | 'stream' | 'done'
   const orders = st.orders || [];
   const chunkQuotes = useChunkQuotes(orders, st.height);
+  const quotes = useMemo(() => readQuotes(), [orders]);
 
   const isLiveStatus = (o) => o.status === 'pending' || o.status === 'open' || o.status === 'filling';
 
@@ -287,6 +305,7 @@ export default function Orders({ st }) {
                   )}
                 </strong>
                 <small>{statusText(o, tokIn, tokOut, st.height, st.tokens, chunkQuotes[o.orderId])}</small>
+                <QuoteLine o={o} quote={quotes.get(o.rootOrderId || o.orderId)} tokOut={tokOut} />
               </div>
 
               {isStream ? (

@@ -857,11 +857,11 @@ function TokensSection({ tokens, apiKey }) {
   const assets = useMemo(() => {
     const tok = (id, m) => (!id || id === 'ERG' ? { tokenId: 'ERG', ticker: 'ERG', decimals: 9 }
       : { tokenId: id, ticker: m?.ticker ?? meta[id]?.ticker ?? meta[id]?.name ?? shortId(id, 4, 2), decimals: m?.decimals ?? meta[id]?.decimals ?? 0 });
-    const position = (id, name) => {
+    const position = (id) => {
       const c = nft.checks[id];
       if (c?.provisionNft) return v1Provision(id, c);
       if (v2.provisions[id]) return v2Provision(id, v2.provisions[id], tok);
-      if (v2.positions[id]) return clPosition(id, v2.positions[id], tok, name);
+      if (v2.positions[id]) return clPosition(id, v2.positions[id], tok);
       const found = wrapped[id];
       if (found?.kind === 'provision' && found.provision) return v2Provision(id, found.provision, tok);
       if (found?.kind === 'cl-position' && found.position) return clPosition(id, found.position, tok);
@@ -871,7 +871,7 @@ function TokensSection({ tokens, apiKey }) {
     for (const t of tokens) {
       if (t.verified) continue;
       const z = zcChecks[t.tokenId];
-      const a = position(t.tokenId, t.name) ??
+      const a = position(t.tokenId) ??
         (z?.verified && z.kind === 'wrapReceipt' ? wrapReceipt(t.tokenId, t, z, z.wrap?.token ? position(z.wrap.token) : null)
           : z?.verified && (z.kind === 'bondUnit' || z.kind === 'shares')
             ? zcBond(t.tokenId, t, z, z.kind === 'shares' ? zcChecks[z.shares?.bondId]?.bond : z.bond, zc.height)

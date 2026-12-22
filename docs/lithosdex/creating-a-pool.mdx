@@ -69,7 +69,7 @@ Open **Positions → New CL position** (`/dex/v2/positions/new`) or the **CL** t
    - **Manual:** pick a range button (`Narrow ±5%`, `Wide ±20%`, `Broad ±50%`, `Full`) or type custom min/max prices and custom fees (`Protected %`, `Public %`, `Paid-out %`, and `Compound share %`, `0%` default).
 3. **Enter deposit amounts.** For an in-range position, typing one side calculates the exact paired deposit on the other side. For an out-of-range position, only one asset is required (single-sided range order).
 4. **Step 1 — Fund mint request (`POST /dex/v2/positions/mint`).** Locks your reserves, `0.01 ERG` rent buffer, offsets and policy in a `LD2_PositionMint` request box. You can **Refund** at any time before Step 2.
-5. **Step 2 — Execute mint (`POST /dex/v2/positions/mint/{requestId}/execute`).** Mints the three position units (locking two inside the live CL box and sending one owner unit to your wallet, automatically named `LithosDexV2 {X}/{Y} CL position`).
+5. **Step 2 — Execute mint (`POST /dex/v2/positions/mint/{requestId}/execute`).** Mints the three position units (locking two inside the live CL box and sending one owner unit to your wallet, automatically named `LithosDex V2 {X}/{Y} CL Position`).
 
 ## API quick reference
 

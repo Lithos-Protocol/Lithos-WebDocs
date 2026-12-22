@@ -18,6 +18,7 @@ import {
   PROVISION_REFRESH_AGE_BLOCKS,
   REFRESH_AGE_BLOCKS,
   big,
+  clPositionName,
   decimalsOf,
   fmtApr,
   fmtBps,
@@ -341,7 +342,7 @@ function PositionsView({ st }) {
                 </div>
                 <div>
                   <dt>Position label</dt>
-                  <dd>{pm.name || `${lx.ticker} / ${ly.ticker} CL`}</dd>
+                  <dd>{clPositionName(lx.ticker, ly.ticker)}</dd>
                 </div>
                 <div>
                   <dt>Funded reserves</dt>
@@ -385,7 +386,7 @@ function PositionsView({ st }) {
                   <div className={s.posHead}>
                     <PairIcons a={pm.tokenX} b={pm.tokenY} tickerA={tx.ticker} tickerB={ty.ticker} size={24} />
                     <div>
-                      <h3>{pm.name || `${tx.ticker} / ${ty.ticker} CL`}</h3>
+                      <h3>{clPositionName(tx.ticker, ty.ticker)}</h3>
                       <small>Request {shortId(pm.requestBoxId, 6, 4)}</small>
                     </div>
                     <Tag tone="warn">Pending mint</Tag>
@@ -574,7 +575,7 @@ function PositionsView({ st }) {
                     <div>
                       <h3>
                         <Link to={`${V2_ROOT}/pool?id=${encodeURIComponent(pos.positionId)}`}>
-                          {pos.name || `${tx.ticker} / ${ty.ticker} CL`}
+                          {clPositionName(tx.ticker, ty.ticker)}
                         </Link>
                       </h3>
                       <small>

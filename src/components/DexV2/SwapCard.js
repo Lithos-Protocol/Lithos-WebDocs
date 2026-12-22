@@ -11,6 +11,7 @@ import {
   big,
   blocksToTime,
   ceilDiv,
+  clPositionName,
   decimalsOf,
   findShortestPoolPath,
   fmtBps,
@@ -28,6 +29,7 @@ import {
   rawToInputStr,
   shortId,
   toNum,
+  twapFloor,
   routeVolatility,
   WAIT_CAUTION_LITHOS_SHARE,
   WAIT_CAUTION_VOL_BPS,
@@ -91,7 +93,7 @@ function poolLabel(poolId, pools, tokens, legKind, v1HubPoolId) {
   if (p.isHub) return 'ERG/LIT hub';
   const tx = tokens?.[p.tokenX]?.ticker ?? shortId(p.tokenX, 4, 2);
   const ty = tokens?.[p.tokenY]?.ticker ?? shortId(p.tokenY, 4, 2);
-  return p.kind === 'CL' ? `${tx}/${ty} CL` : `${tx}/${ty}`;
+  return p.kind === 'CL' ? clPositionName(tx, ty) : `${tx}/${ty}`;
 }
 
 function poolKindTag(poolId, pools, legKind, v1HubPoolId, hopLegacy) {
@@ -617,6 +619,9 @@ export default function SwapCard({
   const [twap, setTwap] = useState(TWAP_DEFAULTS);
   const [customChunks, setCustomChunks] = useState('');
   const [customInterval, setCustomInterval] = useState('');
+  // The trader's own floor price for this stream; null while it follows the quote at the settings' distance
+  const [floorStr, setFloorStr] = useState(null);
+  const [floorInv, setFloorInv] = useState(false);
 
   // Limit order controls & two-way synced price / minOutput inputs
   const [limitCfg, setLimitCfg] = useState(LIMIT_DEFAULTS);
@@ -672,6 +677,7 @@ export default function SwapCard({
     setLimitOutStr('');
     setLimitEditSide('price');
     setLimitOffset(null);
+    setFloorStr(null);
   }, [tin, tout]);
 
   const tokIn = st.tokens[tin] ?? { tokenId: tin, ticker: shortId(tin, 4, 2), decimals: 0, erg: 0, verified: false };
@@ -798,7 +804,8 @@ export default function SwapCard({
     const ac = new AbortController();
     // A pool refresh quotes the same trade again: the quote on screen stays usable until the new one lands
     const asked = JSON.stringify([
-      String(debRaw), String(debLimitMinOutRaw), tin, tout, tradeKind, cfg, twap.chunks, twap.minInterval, limitCfg,
+      String(debRaw), String(debLimitMinOutRaw), tin, tout, tradeKind, { ...cfg, twapFloor: undefined }, twap.chunks,
+      twap.minInterval, limitCfg,
     ]);
     const requote = askedRef.current === asked;
     askedRef.current = asked;
@@ -934,10 +941,6 @@ export default function SwapCard({
             });
             return;
           }
-          const chunkOutRaw = big(plan.estimatedChunkOut);
-          const totalOutRaw = big(plan.estimatedTotalOut);
-          const wantedMin = lessSlippage(totalOutRaw, cfg.twapFloor);
-          const chunkMinOutRaw = ((wantedMin < floorOut ? floorOut : wantedMin) + chunks - 1n) / chunks;
           const effFeeBps = plan.effectiveFeeBps ?? refFees.prot;
           const legList = plan.legs || [];
           const summary =
@@ -956,11 +959,10 @@ export default function SwapCard({
               tokenIn: tin,
               tokenOut: tout,
               amountInRaw: big(plan.amountIn),
-              amountOutRaw: totalOutRaw,
+              amountOutRaw: big(plan.estimatedTotalOut),
+              chunks: Number(plan.chunks),
               chunkInRaw: big(plan.chunkIn),
-              chunkOutRaw,
-              chunkMinOutRaw,
-              minOutTotalRaw: chunkMinOutRaw * chunks,
+              chunkOutRaw: big(plan.estimatedChunkOut),
               execErgNano: big(plan.lithosExecFeeErg),
               execLitRaw: big(plan.lithosExecFeeLit),
               streamValueNano: big(plan.streamValue),
@@ -1188,7 +1190,6 @@ export default function SwapCard({
     cfg.maxDrop,
     cfg.expiry,
     cfg.slippage,
-    cfg.twapFloor,
     twap.chunks,
     twap.minInterval,
     limitCfg.expiryBlocks,
@@ -1232,11 +1233,28 @@ export default function SwapCard({
   const pubDisabled = !hasDirectPool;
   const mode = protDisabled ? 'public' : pubDisabled ? 'protected' : pickedMode ?? bestCalc.defaultMode;
 
+  // The floor is applied to the quote here, so a typed price outlives every new quote
+  const twapQuote = useMemo(() => {
+    const plan = quoteState.twapPlan;
+    if (!plan) return null;
+    const typed = parseFloat(floorStr);
+    const floor = twapFloor({
+      ...plan,
+      totalOutRaw: plan.amountOutRaw,
+      priceOutPerIn: typed > 0 ? (floorInv ? 1 / typed : typed) : 0,
+      below: cfg.twapFloor,
+      least: plan.tokenOut === 'ERG' ? MIN_FEE_NANO : 1n,
+      decIn,
+      decOut,
+    });
+    return { ...plan, chunkMinOutRaw: floor.chunkMinOutRaw, minOutTotalRaw: floor.minOutTotalRaw, floorPrice: floor.price, floorGap: floor.gap };
+  }, [quoteState.twapPlan, floorStr, floorInv, cfg.twapFloor, decIn, decOut]);
+
   const activeQuote =
     tradeKind === 'limit'
       ? quoteState.limitPlan
       : tradeKind === 'twap'
-        ? quoteState.twapPlan
+        ? twapQuote
         : mode === 'protected'
           ? quoteState.prot
           : quoteState.pub;
@@ -1371,6 +1389,16 @@ export default function SwapCard({
     }
   };
 
+  const setFloorInput = (v) => {
+    setFloorStr(v.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'));
+  };
+
+  const toggleFloorInv = () => {
+    const typed = parseFloat(floorStr);
+    if (typed > 0) setFloorStr(fmtPriceInput(1 / typed));
+    setFloorInv(!floorInv);
+  };
+
   const applyPct = (p) => {
     if (!st.wallet) return;
     let raw = (balIn * BigInt(Math.round(p * 10000))) / 10000n;
@@ -1454,7 +1482,7 @@ export default function SwapCard({
           minFill: res.minFill,
           minInterval: res.minInterval,
           nextFillHeight: res.startHeight,
-          expectedOut: res.estimatedOut || res.minOutput,
+          expectedOut: res.estimatedOut || '0',
           filledAmountOut: '0',
           placementTxId: res.txId,
           creationHeight: st.height,
@@ -1647,6 +1675,7 @@ export default function SwapCard({
       setAmountStr('');
       setDebStr('');
       setLimitOutStr('');
+      setFloorStr(null);
       await dx.refresh();
     } catch (e) {
       if (e instanceof api.StateChangedError) {
@@ -1672,6 +1701,10 @@ export default function SwapCard({
 
   const ready = cta === 'Review swap' || cta === 'Review TWAP' || cta === 'Review limit order';
   const connectCta = cta === 'Connect your client';
+
+  const floorAbove = tradeKind === 'twap' && live && activeQuote.chunkMinOutRaw > activeQuote.chunkOutRaw;
+  const floorDefault =
+    twapQuote?.floorPrice > 0 ? fmtPriceInput(floorInv ? 1 / twapQuote.floorPrice : twapQuote.floorPrice) : '';
 
   const amtInNum = toNum(typedRaw, decIn);
   const shownOutRaw = tradeKind === 'limit' ? limitMinOutRaw : live ? activeQuote.amountOutRaw : 0n;
@@ -2154,6 +2187,52 @@ export default function SwapCard({
             </div>
           </div>
 
+          <div className={s.twapRow}>
+            <span className={s.floorLabel}>
+              <span className={s.popLabel}>Floor price</span>
+              <button
+                type="button"
+                className={s.invertSm}
+                onClick={toggleFloorInv}
+                title="Invert floor price"
+                aria-label="Invert floor price"
+              >
+                <Icon name="swapH" size={12} />
+              </button>
+            </span>
+            <div className={`${s.popRow} ${s.floorRow}`}>
+              <label className={`${s.customIn} ${floorStr != null ? s.customOn : ''}`}>
+                <input
+                  id="dx-twap-floor"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-label={`Floor price in ${floorInv ? tokIn.ticker : tokOut.ticker} per ${floorInv ? tokOut.ticker : tokIn.ticker}`}
+                  placeholder="0"
+                  value={floorStr ?? floorDefault}
+                  onChange={(e) => setFloorInput(e.target.value)}
+                  onBlur={() => !(parseFloat(floorStr) > 0) && setFloorStr(null)}
+                />
+                <span>
+                  {floorInv ? tokIn.ticker : tokOut.ticker}/{floorInv ? tokOut.ticker : tokIn.ticker}
+                </span>
+              </label>
+            </div>
+            <span className={s.floorNote}>
+              {live && (
+                <span className={floorAbove ? s.warn : ''}>
+                  {floorAbove
+                    ? `${fmtPct(-activeQuote.floorGap, 1)} above the quote`
+                    : `${fmtPct(activeQuote.floorGap, 1)} below the quote`}
+                </span>
+              )}
+              {floorStr != null && (
+                <button type="button" className={s.quiet} onClick={() => setFloorStr(null)}>
+                  Reset to {fmtPct(cfg.twapFloor, 1)} below
+                </button>
+              )}
+            </span>
+          </div>
+
           <div className={s.twapMeta}>
             <span>
               <small>Per chunk</small>
@@ -2167,6 +2246,12 @@ export default function SwapCard({
             </span>
           </div>
         </div>
+      )}
+      {floorAbove && (
+        <p className={s.cautionNote}>
+          <Icon name="clock" size={14} />
+          <span>The stream waits until the price reaches your floor.</span>
+        </p>
       )}
 
       {/* Execution mode selector (Swap mode) */}

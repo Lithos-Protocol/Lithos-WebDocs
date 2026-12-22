@@ -215,6 +215,10 @@
 .twapBox { display: grid; gap: 9px; margin-top: 10px; padding: 11px 12px; border-radius: 13px; background: var(--well); border: 1px solid rgba(90, 184, 255, .18); }
 .twapRow { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .twapCustom { flex: none; width: 66px; }
+.floorLabel { display: inline-flex; align-items: center; gap: 6px; }
+.floorRow { flex: 0 1 214px; }
+.floorRow .customIn span { flex: none; padding-left: 4px; font-size: 11.5px; }
+.floorNote { display: flex; justify-content: flex-end; gap: 10px; flex: 1 0 100%; min-height: 18px; font-size: 11.5px; color: var(--muted); }
 .twapMeta { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .05); font-size: 12px; color: var(--soft); }
 .twapMeta small { display: block; font-size: 10.5px; color: var(--dim); }
 .protectedLabel { display: inline-flex; gap: 4px; align-items: center; color: var(--user); }
@@ -611,6 +615,8 @@
 .orderMain small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; transition: color .4s; }
 .os_filled .orderMain small { color: var(--bid); }
 .os_waiting.orderRow .orderMain small { color: #a8d0f0; }
+.orderRow .orderMain small.quoteLine { color: var(--muted); }
+.quoteLine b { font-weight: 500; }
 .os_cancelled { opacity: .55; }
 .modeTag { display: inline-flex; gap: 4px; align-items: center; font-size: 10px; font-weight: 600; padding: 0 6px; line-height: 17px; border-radius: 999px; color: #c9bdff; background: rgba(183, 166, 250, .08); border: 1px solid rgba(183, 166, 250, .2); margin-left: 2px; }
 .modeProt { color: #a8d8ff; background: var(--shield-wash); border-color: rgba(90, 184, 255, .25); }
@@ -729,7 +735,7 @@
 .posCard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-radius: 16px; background: linear-gradient(180deg, #11141f, #0f121b 220px); border: 1px solid rgba(255, 255, 255, .07); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 14px 32px -20px rgba(0, 0, 0, .85); animation: rowIn .55s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 60ms); }
 .posHead { display: flex; align-items: center; gap: 10px; }
 .posHead > div:nth-child(2) { flex: 1; min-width: 0; }
-.posHead h3 { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.posHead h3 { font-size: 14.5px; line-height: 1.25; overflow-wrap: anywhere; }
 .posHead small { display: block; font-size: 11px; color: var(--dim); }
 .posFoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .rangeBarWrap { display: grid; gap: 5px; padding: 8px 10px; border-radius: 10px; background: var(--well); border: 1px solid rgba(255, 255, 255, .05); }
@@ -943,6 +949,9 @@
   .twapRow .seg { flex: 1; }
   .twapRow .seg button { flex: 1; }
   .posFoot > div { flex-wrap: wrap; }
+  .orderRow { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px; }
+  .orderMain:has(+ .streamProg) { grid-column: 2 / -1; }
+  .orderMain + .streamProg { grid-column: 2; }
   .chartPanel { padding: 14px 12px 0; }
   .chartFoot { margin-inline: -12px; padding: 12px; }
   .chartControls .seg button { padding-inline: 6px; }

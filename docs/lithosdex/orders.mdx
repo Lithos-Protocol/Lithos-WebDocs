@@ -80,7 +80,8 @@ Switch the card header to **TWAP** to split a large order into equal chunks acro
 - **Chunks:** choose `6`, `12`, `24` (default), `48` or custom (`1–720`).
 - **Min interval:** minimum blocks between chunk fills (`1`, `5`, `15`, `30`, or custom).
 - One chunk fills per eligible Lithos block, paying one Lithos execution fee per chunk.
-- **Floor:** every chunk has a fixed minimum, `5%` below the quote by default (see [Swap settings](#swap-settings)). While the price is below it, chunks wait and **Your orders** shows the stream as waiting on its floor. They resume when the price recovers.
+- **Floor price:** the lowest price a chunk accepts. The floor starts `5%` below the quote (see [Swap settings](#swap-settings)) and follows the quote until you type your own price. Your price then stays put while the quote refreshes, for this order only. **Reset** returns the floor to your setting.
+- While the price is below the floor, chunks wait and **Your orders** shows the stream as waiting on its floor. Chunks resume when the price recovers. If you set the floor above the quote, the stream waits until the price rises to the floor.
 - TWAP orders are always **Protected** (no public fallback). Streaming reduces price impact on thin pools and lets opposing trades cross your chunks at the CoW midpoint.
 
 ## Swap settings
@@ -90,7 +91,7 @@ Select the sliders icon on the Swap card to adjust your defaults (a lavender dot
 | Setting | Default | What it controls |
 |---|---|---|
 | **Slippage tolerance** | `0.5%` | Sets `minOutput = quote × (1 − slippage)` on swaps |
-| **TWAP floor** | `5%` | How far below the quote a TWAP chunk may still fill: `2%`, `5%`, `10%` or custom |
+| **TWAP floor** | `5%` | How far below the quote the floor price of a new TWAP order starts: `2%`, `5%`, `10%` or custom |
 | **Lithos fee** | `ERG` (`0.022 ERG`) | Switch to **LIT** (`0.010 ERG + ~0.010 ERG in LIT`, quoted with a 4% cushion) to save ~9% on protected swaps, limits and TWAP |
 | **Swap expiry** | `1 day` (`720` blocks) | After this height, the order cannot fill and anyone can return the funds to your wallet |
 | **Max price drop** *(Advanced)* | `2%` (`200 bps`) | Maximum allowed drop below the previous block's confirmed pool price (`maxDropBps`) |
@@ -104,6 +105,8 @@ Your open and recent orders appear under **Your orders** on the Swap page (and a
 - **Cancel** is available at any time before an order, limit, TWAP stream or chain finishes. Your remaining principal and unused execution fees return to your wallet (minus an ordinary network fee, plus 0.022 ERG if cancelling a mid-route chain after hop 0).
 - **Return funds** appears once an order passes its expiry height, returning all locked funds to your recipient address.
 - **Fill publicly** appears on a protected order that has passed its optional `publicFallbackHeight` during a normal block.
+
+A filled order also shows the output you were quoted when you placed it, and how much better or worse the fill was. A TWAP stream or a part-filled limit order compares only the part that has filled. Your browser stores the quotes of your newest 200 orders. Orders placed from another browser or through the API show no comparison.
 
 ## Next steps
 

@@ -10,6 +10,7 @@
  *   yarn mock:dex-v2                   # port 9000 (set it as the client URL in the UI settings)
  *   PORT=9001 yarn mock:dex-v2         # custom port (point Client settings at it)
  *   BLOCK_MS=0 yarn mock:dex-v2        # disable background block ticking (mine via POST /__mock/mine)
+ *   POST /__mock/move {tokenIn, tokenOut, pct}   # what tokenIn buys on that pair rises by pct percent
  *
  * Auth:
  *   Protected write & wallet endpoints require any non-empty `api_key` header (or match
@@ -1404,6 +1405,24 @@ function mineBlock(forceLithos = null) {
       continue;
     }
 
+    // A limit order fills all that is left, or the largest halving of it that meets its rate
+    if (ord.orderKind === 'limit' && isLithos && state.height >= ord.nextFillHeight) {
+      const left = BigInt(ord.amountLeft);
+      const total = BigInt(ord.amountIn);
+      for (let fill = left; fill > 0n && (fill === left || fill >= BigInt(ord.minFill)); fill /= 2n) {
+        const routed = routeSinglePair(poolsForPair(ord.tokenIn, ord.tokenOut), ord.tokenIn, fill, true);
+        if (!routed || routed.totalOut * total < fill * BigInt(ord.minOutput)) continue;
+        ord.fillTxId = applyLegsToPools(routed.legs, 'LIMIT', ord.orderId);
+        creditWallet(ord.tokenOut, routed.totalOut);
+        ord.filledAmountOut = String(BigInt(ord.filledAmountOut || '0') + routed.totalOut);
+        ord.amountLeft = String(left - fill);
+        ord.nextFillHeight = state.height + (ord.minInterval || 1);
+        ord.status = fill === left ? 'filled' : 'filling';
+        break;
+      }
+      continue;
+    }
+
     // Chained order settles all hops in a Lithos block
     if (ord.orderKind === 'chain' && isLithos) {
       const sim = simulateChainPath(ord.path, BigInt(ord.amountIn));
@@ -1716,6 +1735,17 @@ async function handle(req, url) {
       last = mineBlock(body.lithos === undefined ? null : !!body.lithos);
     }
     return [200, { ...last, mined: blocks }];
+  }
+  if (method === 'POST' && path === '/__mock/move') {
+    const body = await readJsonBody(req);
+    const by = BigInt(Math.round(10000 * (1 + Number(body.pct) / 100)));
+    const moved = poolsForPair(body.tokenIn, body.tokenOut);
+    for (const p of moved) {
+      const [real, virtual] = p.tokenX === body.tokenOut ? ['realX', 'virtualX'] : ['realY', 'virtualY'];
+      p[real] = (p[real] * by) / 10000n;
+      p[virtual] = (p[virtual] * by) / 10000n;
+    }
+    return [200, { moved: moved.length }];
   }
   if (method === 'POST' && path === '/__mock/reset') {
     state = createInitialState();
@@ -2576,6 +2606,92 @@ async function handle(req, url) {
     return [200, { ...summary, outcome: 'accepted', txId, reason: null, streamBoxId }];
   }
 
+  // ── POST /dex/v2/limits/check & POST /dex/v2/limits ─────────────────
+  if (method === 'POST' && (path === '/dex/v2/limits/check' || path === '/dex/v2/limits')) {
+    const send = path === '/dex/v2/limits';
+    if (send) checkAuth(req);
+    const body = await readJsonBody(req);
+    const tokenIn = normAsset(body.tokenIn);
+    const tokenOut = body.tokenOut ? normAsset(body.tokenOut) : tokenIn === 'ERG' ? IDS.LIT : 'ERG';
+    if (!tokenIn || !tokenOut || tokenIn === tokenOut) throw httpErr(400, 'tokenIn and tokenOut must differ');
+
+    const amountIn = parseRaw(body.amountIn, 'amountIn');
+    const minOutput = parseRaw(body.minOutput, 'minOutput');
+    const minFill = body.minFill ? parseRaw(body.minFill, 'minFill') : (amountIn + 9n) / 10n;
+    if (minFill <= 0n || minFill > amountIn) throw httpErr(400, 'minFill must be between 1 and amountIn');
+    const minInterval = Number(body.minInterval ?? 1);
+    const startHeight = Number(body.startHeight ?? state.height);
+    const expiryHeight = Number(body.expiryHeight ?? startHeight + 21600);
+    if (expiryHeight <= startHeight) throw httpErr(400, 'Limit order expiry must be after its start height');
+
+    const { tier, lithosExecFeeErg, lithosExecFeeLit } = resolveFeeTier(body, true);
+    const pairPools = poolsForPair(tokenIn, tokenOut);
+    const routed = routeSinglePair(pairPools, tokenIn, amountIn, true);
+    const venues = Array.isArray(body.venues) && body.venues.length
+      ? body.venues
+      : pairPools.filter((p) => p.kind === 'full-range').map((p) => p.poolId);
+    const maxFills = amountIn / minFill;
+    const limitValue =
+      (tokenIn === 'ERG' ? amountIn : 0n) + (lithosExecFeeErg + (tokenOut === 'ERG' ? 0n : MIN_FEE)) * maxFills + MIN_FEE;
+    const detail = routed ? summarizeLegs(routed.legs, tokenIn, tokenOut, amountIn, routed.totalOut, true) : null;
+    const summary = {
+      executionHeight: state.height,
+      amountIn: String(amountIn),
+      minOutput: String(minOutput),
+      minFill: String(minFill),
+      maxFills: Number(maxFills),
+      minInterval,
+      startHeight,
+      expiryHeight,
+      maxDropBps: Number(body.maxDropBps ?? PARAMS.defaultMaxDropBps),
+      lithosExecFeeErg: String(lithosExecFeeErg),
+      lithosExecFeeLit: String(lithosExecFeeLit),
+      limitValue: String(limitValue),
+      venues,
+      estimatedOut: routed ? String(routed.totalOut) : null,
+      fillsNow: routed ? routed.totalOut >= minOutput : null,
+      priceImpactBps: detail?.priceImpactBps ?? null,
+      effectiveFeeBps: detail?.effectiveFeeBps ?? null,
+      legs: detail?.legs ?? [],
+    };
+    if (!send) return [200, summary];
+
+    debitWallet('ERG', limitValue + MIN_FEE);
+    if (tokenIn !== 'ERG') debitWallet(tokenIn, amountIn);
+    if (lithosExecFeeLit > 0n) debitWallet(IDS.LIT, lithosExecFeeLit * maxFills);
+
+    const txId = nextHex('limit');
+    const limitBoxId = nextHex('lbox');
+    state.orders.unshift({
+      orderId: limitBoxId,
+      rootOrderId: limitBoxId,
+      orderKind: 'limit',
+      mode: 'protected',
+      status: 'pending',
+      tokenIn,
+      tokenOut,
+      amountIn: String(amountIn),
+      minOutput: String(minOutput),
+      expectedOut: String(routed?.totalOut ?? 0n),
+      filledAmountOut: '0',
+      placementTxId: txId,
+      fillTxId: null,
+      creationHeight: state.height,
+      expiryHeight,
+      fallbackHeight: 0,
+      feeTier: tier,
+      lithosExecFeeErg: String(lithosExecFeeErg),
+      lithosExecFeeLit: String(lithosExecFeeLit),
+      publicExecFeeErg: '0',
+      venues,
+      amountLeft: String(amountIn),
+      minFill: String(minFill),
+      minInterval,
+      nextFillHeight: startHeight,
+    });
+    return [200, { ...summary, outcome: 'accepted', txId, reason: null, limitBoxId }];
+  }
+
   // ── POST /dex/v2/chains/check & POST /dex/v2/chains ─────────────────
   if (method === 'POST' && (path === '/dex/v2/chains/check' || path === '/dex/v2/chains')) {
     const send = path === '/dex/v2/chains';
@@ -2782,6 +2898,11 @@ async function handle(req, url) {
       if (BigInt(ord.lithosExecFeeLit || '0') > 0n) {
         creditWallet(IDS.LIT, BigInt(ord.lithosExecFeeLit) * BigInt(ord.chunksLeft));
       }
+    } else if (ord.orderKind === 'limit') {
+      const fillsLeft = BigInt(ord.amountLeft) / BigInt(ord.minFill);
+      creditWallet(ord.tokenIn, BigInt(ord.amountLeft));
+      creditWallet('ERG', BigInt(ord.lithosExecFeeErg) * fillsLeft + MIN_FEE);
+      if (BigInt(ord.lithosExecFeeLit || '0') > 0n) creditWallet(IDS.LIT, BigInt(ord.lithosExecFeeLit) * fillsLeft);
     } else if (ord.orderKind === 'chain') {
       const exitFee = ord.exitFeeApplies ? PARAMS.chainExitFeeErg : 0n;
       creditWallet(ord.tokenIn, BigInt(ord.amountIn));

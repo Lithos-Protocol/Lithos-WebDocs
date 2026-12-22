@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from 'react';
 import * as api from './api';
+import { saveQuote } from './quotes';
 import { DEFAULT_PARAMS, SMALL_SWAP_PUBLIC_NANO, big, decimalsOf, poolSpotPrice, toNum } from './math';
 
 const MAINNET_LIT_ID = 'c1980d829988229516430a47a5eca376060b6ce859616db0936e78ab25cb6de7';
@@ -345,8 +346,9 @@ export const dx = {
   closeSettings: () => emit({ settingsOpen: false }),
   notify: (text, sub = '', tone = 'good') => emit({ toast: { id: `${Date.now()}-${Math.random()}`, text, sub, tone } }),
   clearToast: () => emit({ toast: null }),
-  /** Lists a just-placed order at once; the client's own list replaces it on a later refresh. */
+  /** Lists a just-placed order at once, and saves its quote; the client's own list replaces it on a later refresh. */
   trackPlacedOrder: (ord) => {
+    saveQuote(ord);
     const entry = { ...ord, placedAt: Date.now() };
     const placed = [entry, ...snapshot.placed.filter((x) => x.orderId !== ord.orderId)].slice(0, 30);
     emit({ placed, orders: [entry, ...snapshot.orders.filter((x) => x.orderId !== ord.orderId)] });

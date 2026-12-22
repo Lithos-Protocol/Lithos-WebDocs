@@ -302,6 +302,9 @@ export function shortId(id, head = 6, tail = 4) {
   return `${id.slice(0, head)}…${id.slice(-tail)}`;
 }
 
+/** A CL position's name, from its pair's tickers. Minted on chain with it, where the client keeps 64 characters. */
+export const clPositionName = (tickerX, tickerY) => `LithosDex V2 ${tickerX}/${tickerY} CL Position`.slice(0, 64);
+
 /** Canonical LD2 pair ordering: ERG is always X; token/token pairs use signed byte-0 lexicographic order. */
 export function canonicalPair(a, b) {
   if (a === 'ERG') return [a, b, false];
@@ -466,7 +469,8 @@ export function marketPrice(pools, tokensMap, tokenX, tokenY, market = null) {
 export function marketSourceLabel(mkt, tickerX, tickerY) {
   if (!mkt) return null;
   if (mkt.pool) {
-    return `${tickerX}/${tickerY} ${mkt.pool.isHub ? 'hub' : mkt.pool.kind === 'CL' ? 'CL position' : 'pool'}`;
+    if (mkt.pool.kind === 'CL') return clPositionName(tickerX, tickerY);
+    return `${tickerX}/${tickerY} ${mkt.pool.isHub ? 'hub' : 'pool'}`;
   }
   if (mkt.source === 'market') {
     const names = (mkt.sources || []).map((s) => (s === 'ergodex' ? 'ErgoDEX' : s === 'mew' ? 'Mew' : s));
@@ -656,6 +660,25 @@ export function limitMinOutFromPrice(amountInRaw, priceOutPerIn, decIn, decOut) 
   const rawOut = Math.ceil(dispOut * 10 ** Math.max(0, decOut));
   if (!Number.isFinite(rawOut) || rawOut <= 0) return 0n;
   return BigInt(rawOut);
+}
+
+/**
+ * What each chunk of a TWAP stream must pay. `priceOutPerIn` is the trader's own floor price; 0 puts
+ * the floor `below` (0.05 = 5%) under the chunk quote. `least` is the smallest output a chunk may ask for.
+ * `gap` is how far the floor sits under the chunk quote, negative when it sits above.
+ */
+export function twapFloor({ chunkInRaw, chunkOutRaw, totalOutRaw, chunks, priceOutPerIn, below, least, decIn, decOut }) {
+  const wanted =
+    priceOutPerIn > 0
+      ? limitMinOutFromPrice(chunkInRaw, priceOutPerIn, decIn, decOut)
+      : ceilDiv(lessSlippage(totalOutRaw, below), chunks);
+  const chunkMinOutRaw = wanted > least ? wanted : least;
+  return {
+    chunkMinOutRaw,
+    minOutTotalRaw: chunkMinOutRaw * BigInt(chunks),
+    price: toNum(chunkInRaw, decIn) > 0 ? toNum(chunkMinOutRaw, decOut) / toNum(chunkInRaw, decIn) : 0,
+    gap: chunkOutRaw > 0n ? 1 - Number(chunkMinOutRaw) / Number(chunkOutRaw) : 0,
+  };
 }
 
 /** Ceil(a / b) for positive BigInts. */

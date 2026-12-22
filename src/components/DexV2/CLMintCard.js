@@ -16,6 +16,7 @@ import {
 import {
   MIN_RENT_NANO,
   big,
+  clPositionName,
   computeCLReserves,
   decimalsOf,
   fmtErg,
@@ -40,9 +41,6 @@ const CL_PRESETS = [
   ['broad', 'Broad ±50%', 0.65, 1.55],
   ['full', 'Full', 0.1, 10],
 ];
-
-/** The label every new position gets, from its pair. The client keeps 64 characters. */
-const positionName = (tx, ty) => `LithosDexV2 ${tx.ticker}/${ty.ticker} CL position`.slice(0, 64);
 
 const fmtDepth = (d) => (d >= 10 ? Math.round(d) : d.toFixed(1));
 
@@ -303,7 +301,7 @@ export default function CLMintCard({
         virtualY: String(clCalc.virtualY),
         rentBuffer: String(MIN_RENT_NANO),
         policy,
-        name: positionName(tokX, tokY),
+        name: clPositionName(tokX.ticker, tokY.ticker),
         description: `Range ${fmtPrice(clMin)}–${fmtPrice(clMax)} ${tokY.ticker}/${tokX.ticker}`.slice(0, 256),
       });
       setMintReqId(res.requestBoxId);
@@ -376,7 +374,7 @@ export default function CLMintCard({
         <dl className={s.rows}>
           <div>
             <dt>Name</dt>
-            <dd>{activePendingMint.name || positionName(pmX, pmY)}</dd>
+            <dd>{clPositionName(pmX.ticker, pmY.ticker)}</dd>
           </div>
           <div>
             <dt>Funded reserves</dt>

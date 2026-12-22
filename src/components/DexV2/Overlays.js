@@ -334,8 +334,19 @@ export function ReviewModal({
             <dd>
               {isTwap
                 ? `${fmtRaw(quote.chunkMinOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`
-                : `${fmtRaw(minOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`}{' '}
-              <small>({fmtPct(settings.slippage, 1)} slippage)</small>
+                : `${fmtRaw(minOutRaw, decimalsOf(tokOut))} ${tokOut.ticker}`}
+              {!isTwap && <small> ({fmtPct(settings.slippage, 1)} slippage)</small>}
+            </dd>
+          </div>
+        )}
+        {isTwap && (
+          <div>
+            <dt>Floor price</dt>
+            <dd>
+              1 {tokIn.ticker} = {fmtPrice(quote.floorPrice)} {tokOut.ticker}{' '}
+              <small className={quote.floorGap < 0 ? s.warn : ''}>
+                ({fmtPct(Math.abs(quote.floorGap), 1)} {quote.floorGap < 0 ? 'above' : 'below'} the quote)
+              </small>
             </dd>
           </div>
         )}

@@ -2,7 +2,7 @@
  * The quote each order was placed at, kept in this browser so a fill can be compared with it. Keyed by
  * root order ID; the newest 200 are kept. An order placed elsewhere has none.
  */
-import { big } from './math';
+import { big, streamOut } from './math';
 
 const KEY = 'lithos.dexv2.quotes';
 const KEEP = 200;
@@ -22,7 +22,10 @@ export function saveQuote(order) {
   if (!id || big(order.expectedOut) <= 0n || big(order.amountIn) <= 0n) return;
   const quotes = readQuotes();
   quotes.delete(id);
-  quotes.set(id, { id, in: String(order.amountIn), out: String(order.expectedOut), at: Date.now() });
+  const quote = { id, in: String(order.amountIn), out: String(order.expectedOut), at: Date.now() };
+  // A stream's first chunk, to tell what its own price impact leaves the later ones
+  if (order.quotedChunkOut != null) quote.chunk = String(order.quotedChunkOut);
+  quotes.set(id, quote);
   try {
     window.localStorage.setItem(KEY, JSON.stringify([...quotes.values()].slice(-KEEP)));
   } catch {
@@ -43,13 +46,21 @@ function filledPart(o) {
 
 /**
  * What `quote` promised for the part of `o` that has filled, and how the output received compares as a
- * fraction (0.01 = 1% more). Null while nothing has filled, or without a saved quote.
+ * fraction (0.01 = 1% more). Null while nothing has filled, or without a saved quote. A stream is held
+ * to what its own price impact left it, so only other trades move it off `same`.
  */
 export function againstQuote(o, quote) {
   const received = big(o.filledAmountOut);
   const [done, of] = filledPart(o);
   if (!quote || received <= 0n || done <= 0n || of <= 0n) return null;
-  const quotedRaw = (big(quote.out) * done) / of;
+  const stream = o.orderKind === 'stream';
+  if (stream && quote.chunk == null) return null;
+  const quotedRaw = stream
+    ? streamOut(quote.chunk, quote.out, Number(of), Number(done))
+    : (big(quote.out) * done) / of;
   if (quotedRaw <= 0n) return null;
-  return { quotedRaw, change: Number(received - quotedRaw) / Number(quotedRaw), whole: done === of };
+  const change = Number(received - quotedRaw) / Number(quotedRaw);
+  // Each chunk rounds down by up to a raw unit, and the fees it leaves in the pool shift the next one a little
+  const slack = stream ? 0.002 + Number(done) / Number(quotedRaw) : 0.00005;
+  return { quotedRaw, change, same: Math.abs(change) < slack, whole: done === of };
 }

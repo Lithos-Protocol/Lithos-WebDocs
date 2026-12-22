@@ -681,6 +681,36 @@ export function twapFloor({ chunkInRaw, chunkOutRaw, totalOutRaw, chunks, priceO
   };
 }
 
+/**
+ * How fast a TWAP stream's own chunks wear its price down while nobody else trades: the b of a pool's
+ * output curve, a k / (1 + b k) for k chunks, drawn through one chunk and all of them at once.
+ */
+function ownImpact(chunkOut, atOnce, chunks) {
+  const one = Number(chunkOut);
+  const all = Number(atOnce);
+  return chunks > 1 && all > one ? Math.max(0, (one * chunks - all) / (chunks * (all - one))) : 0;
+}
+
+/**
+ * What the first `done` of a stream's `chunks` buy while nobody else trades. `chunkOut` is the first
+ * chunk's output and `atOnce` that of the whole amount sold at once.
+ */
+export function streamOut(chunkOut, atOnce, chunks, done) {
+  if (done >= chunks) return big(atOnce);
+  const b = ownImpact(chunkOut, atOnce, chunks);
+  return BigInt(Math.round((Number(chunkOut) * (1 + b) * done) / (1 + b * done)));
+}
+
+/** How many of a stream's chunks fill before its own price impact takes the next one under `chunkMinOut`. */
+export function chunksAboveFloor(chunkOut, atOnce, chunks, chunkMinOut) {
+  const b = ownImpact(chunkOut, atOnce, chunks);
+  const floor = Number(chunkMinOut);
+  for (let k = 2; k <= chunks; k++) {
+    if ((Number(chunkOut) * (1 + b)) / ((1 + b * k) * (1 + b * (k - 1))) < floor) return k - 1;
+  }
+  return chunks;
+}
+
 /** Ceil(a / b) for positive BigInts. */
 export function ceilDiv(a, b) {
   const x = big(a);

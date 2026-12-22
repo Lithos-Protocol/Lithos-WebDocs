@@ -2532,6 +2532,9 @@ async function handle(req, url) {
     const pairPools = poolsForPair(tokenIn, tokenOut);
     const routedChunk = routeSinglePair(pairPools, tokenIn, chunkIn, true);
     if (!routedChunk) throw httpErr(422, 'No direct V2 pool on this pair for a TWAP stream');
+    const recoveredOut = routedChunk.totalOut * BigInt(chunks);
+    const atOnce = routeSinglePair(pairPools, tokenIn, chunkIn * BigInt(chunks), true)?.totalOut;
+    const atOnceOut = atOnce == null ? null : atOnce < recoveredOut ? atOnce : recoveredOut;
 
     const venues = Array.isArray(body.venues) && body.venues.length
       ? body.venues
@@ -2559,7 +2562,8 @@ async function handle(req, url) {
       streamValue: String(streamValue),
       venues,
       estimatedChunkOut: String(routedChunk.totalOut),
-      estimatedTotalOut: String(routedChunk.totalOut * BigInt(chunks)),
+      estimatedTotalOut: String(recoveredOut),
+      estimatedOutAtOnce: atOnceOut == null ? null : String(atOnceOut),
       priceImpactBps: detail.priceImpactBps,
       effectiveFeeBps: detail.effectiveFeeBps,
       legs: detail.legs,
@@ -2583,7 +2587,7 @@ async function handle(req, url) {
       tokenOut,
       amountIn: String(totalAmountIn),
       minOutput: String(chunkMinOut * BigInt(chunks)),
-      expectedOut: String(routedChunk.totalOut * BigInt(chunks)),
+      expectedOut: String(atOnceOut ?? recoveredOut),
       filledAmountOut: '0',
       placementTxId: txId,
       fillTxId: null,

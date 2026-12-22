@@ -138,13 +138,12 @@ function statusText(o, tokIn, tokOut, height, tokens, chunkQuote) {
 function QuoteLine({ o, quote, tokOut }) {
   const r = againstQuote(o, quote);
   if (!r) return null;
-  const same = Math.abs(r.change) < 0.00005;
   return (
     <small className={s.quoteLine}>
       Quoted {fmtRaw(r.quotedRaw, decimalsOf(tokOut))} {tokOut.ticker}
       {r.whole ? '' : ' for the filled part'} ·{' '}
-      <b className={same ? '' : r.change > 0 ? s.good : s.bad}>
-        {same ? 'as quoted' : `${fmtPct(Math.abs(r.change), 2)} ${r.change > 0 ? 'better' : 'worse'}`}
+      <b className={r.same ? '' : r.change > 0 ? s.good : s.bad}>
+        {r.same ? 'as quoted' : `${fmtPct(Math.abs(r.change), 2)} ${r.change > 0 ? 'better' : 'worse'}`}
       </b>
     </small>
   );

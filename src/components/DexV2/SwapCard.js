@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api';
 import { dx } from './store';
 import { Callout, Icon, Modal, Seg, TokenIcon } from './ui';
-import { ReviewModal, TokenModal } from './Overlays';
+import { ReviewModal, TokenModal, ownFloorNote, recoveredOutText } from './Overlays';
 import { RouteCompare, RoutingFeeNote, netCompare, routeWarnings } from './RouteCompare';
 import {
   DEFAULT_LIMIT_EXPIRY_BLOCKS,
@@ -11,6 +11,7 @@ import {
   big,
   blocksToTime,
   ceilDiv,
+  chunksAboveFloor,
   clPositionName,
   decimalsOf,
   findShortestPoolPath,
@@ -201,7 +202,7 @@ function SwapSettings({ cfg, onChange, onClose, st }) {
       </div>
 
       <div className={s.popSec}>
-        <span className={s.popLabel}>TWAP floor, below the quote</span>
+        <span className={s.popLabel}>TWAP floor, below a chunk&apos;s quote</span>
         <div className={s.popRow}>
           <Seg
             label="TWAP floor"
@@ -959,7 +960,11 @@ export default function SwapCard({
               tokenIn: tin,
               tokenOut: tout,
               amountInRaw: big(plan.amountIn),
-              amountOutRaw: big(plan.estimatedTotalOut),
+              // Counts the stream's own price impact. A client before 1.1.1 has no such figure
+              amountOutRaw: big(plan.estimatedOutAtOnce ?? plan.estimatedTotalOut),
+              recoveredOutRaw: big(plan.estimatedTotalOut),
+              ownImpactKnown: plan.estimatedOutAtOnce != null,
+              tooLargeAtOnce: plan.estimatedOutAtOnce === null,
               chunks: Number(plan.chunks),
               chunkInRaw: big(plan.chunkIn),
               chunkOutRaw: big(plan.estimatedChunkOut),
@@ -1240,14 +1245,23 @@ export default function SwapCard({
     const typed = parseFloat(floorStr);
     const floor = twapFloor({
       ...plan,
-      totalOutRaw: plan.amountOutRaw,
+      totalOutRaw: plan.recoveredOutRaw,
       priceOutPerIn: typed > 0 ? (floorInv ? 1 / typed : typed) : 0,
       below: cfg.twapFloor,
       least: plan.tokenOut === 'ERG' ? MIN_FEE_NANO : 1n,
       decIn,
       decOut,
     });
-    return { ...plan, chunkMinOutRaw: floor.chunkMinOutRaw, minOutTotalRaw: floor.minOutTotalRaw, floorPrice: floor.price, floorGap: floor.gap };
+    return {
+      ...plan,
+      chunkMinOutRaw: floor.chunkMinOutRaw,
+      minOutTotalRaw: floor.minOutTotalRaw,
+      floorPrice: floor.price,
+      floorGap: floor.gap,
+      chunksToFloor: plan.ownImpactKnown
+        ? chunksAboveFloor(plan.chunkOutRaw, plan.amountOutRaw, plan.chunks, floor.chunkMinOutRaw)
+        : plan.chunks,
+    };
   }, [quoteState.twapPlan, floorStr, floorInv, cfg.twapFloor, decIn, decOut]);
 
   const activeQuote =
@@ -1519,6 +1533,7 @@ export default function SwapCard({
           amountIn: res.amountIn,
           minOutput: String(big(res.chunkMinOut) * BigInt(res.chunks)),
           expectedOut: String(activeQuote.amountOutRaw),
+          quotedChunkOut: activeQuote.ownImpactKnown ? activeQuote.chunkOutRaw : null,
           filledAmountOut: '0',
           placementTxId: res.txId,
           creationHeight: st.height,
@@ -1703,6 +1718,7 @@ export default function SwapCard({
   const connectCta = cta === 'Connect your client';
 
   const floorAbove = tradeKind === 'twap' && live && activeQuote.chunkMinOutRaw > activeQuote.chunkOutRaw;
+  const recoveredOut = tradeKind === 'twap' && live ? recoveredOutText(activeQuote, decOut) : '';
   const floorDefault =
     twapQuote?.floorPrice > 0 ? fmtPriceInput(floorInv ? 1 / twapQuote.floorPrice : twapQuote.floorPrice) : '';
 
@@ -1962,11 +1978,13 @@ export default function SwapCard({
           amount={limitOutDisplay}
           onAmount={tradeKind === 'limit' ? setLimitOutInput : undefined}
           hint={
-            amtOutNum > 0 && tout !== 'ERG'
-              ? fmtErgValue(amtOutNum * (tokOut.erg || 0))
-              : tradeKind === 'limit' && live && activeQuote.estimatedOutRaw != null
-                ? `Market now: ~${fmtRaw(activeQuote.estimatedOutRaw, decOut)} ${tokOut.ticker}`
-                : ''
+            recoveredOut
+              ? `Up to ${recoveredOut} if the price recovers between chunks`
+              : amtOutNum > 0 && tout !== 'ERG'
+                ? fmtErgValue(amtOutNum * (tokOut.erg || 0))
+                : tradeKind === 'limit' && live && activeQuote.estimatedOutRaw != null
+                  ? `Market now: ~${fmtRaw(activeQuote.estimatedOutRaw, decOut)} ${tokOut.ticker}`
+                  : ''
           }
           balanceStr={st.wallet ? fmtRaw(st.balances[tout] ?? 0n, decOut) : null}
           onPick={() => setPickingSide('out')}
@@ -2221,8 +2239,8 @@ export default function SwapCard({
               {live && (
                 <span className={floorAbove ? s.warn : ''}>
                   {floorAbove
-                    ? `${fmtPct(-activeQuote.floorGap, 1)} above the quote`
-                    : `${fmtPct(activeQuote.floorGap, 1)} below the quote`}
+                    ? `${fmtPct(-activeQuote.floorGap, 1)} above a chunk's quote`
+                    : `${fmtPct(activeQuote.floorGap, 1)} below a chunk's quote`}
                 </span>
               )}
               {floorStr != null && (
@@ -2251,6 +2269,20 @@ export default function SwapCard({
         <p className={s.cautionNote}>
           <Icon name="clock" size={14} />
           <span>The stream waits until the price reaches your floor.</span>
+        </p>
+      )}
+      {!floorAbove && tradeKind === 'twap' && live && activeQuote.chunksToFloor < activeQuote.chunks && (
+        <p className={s.cautionNote}>
+          <Icon name="alert" size={14} />
+          <span>{ownFloorNote(activeQuote)} Lower the floor or sell less to avoid that.</span>
+        </p>
+      )}
+      {tradeKind === 'twap' && live && activeQuote.tooLargeAtOnce && (
+        <p className={s.cautionNote}>
+          <Icon name="alert" size={14} />
+          <span>
+            The pools cannot take this whole amount today. The estimate only holds if the price recovers after every chunk.
+          </span>
         </p>
       )}
 
@@ -2396,7 +2428,7 @@ export default function SwapCard({
                 )}
                 {impactFrac != null && (
                   <div>
-                    <dt>Price impact</dt>
+                    <dt>{tradeKind === 'twap' ? 'Price impact per chunk' : 'Price impact'}</dt>
                     <dd className={impactFrac > 0.03 ? s.bad : impactFrac > 0.01 ? s.warn : ''}>
                       {impactFrac < 0.0001 ? '<0.01%' : fmtPct(impactFrac)}
                     </dd>

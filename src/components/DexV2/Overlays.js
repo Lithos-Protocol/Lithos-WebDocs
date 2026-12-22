@@ -27,6 +27,19 @@ function execText(execErgNano, execLitRaw, litDecimals = 9) {
   return `${erg} ERG`;
 }
 
+/** What a TWAP stream buys at most: every chunk at today's price. Empty when that is the estimate itself. */
+export function recoveredOutText(quote, decOut) {
+  const apart = Number(quote.recoveredOutRaw - quote.amountOutRaw) > Number(quote.amountOutRaw) / 1000;
+  return apart ? fmtRaw(quote.recoveredOutRaw, decOut) : '';
+}
+
+export function ownFloorNote(quote) {
+  return (
+    `Your own chunks take the price to this floor after about ${quote.chunksToFloor} of ${quote.chunks}. ` +
+    'The rest wait until it recovers.'
+  );
+}
+
 /**
  * Pick a token from live V2 pools, verified tokens and wallet balances.
  * Unverified tokens carry an amber tag and require one explicit confirmation click before selecting.
@@ -208,6 +221,8 @@ export function ReviewModal({
   const amtOutNum = toNum(shownOutRaw, decimalsOf(tokOut));
   const rate = amtInNum > 0 ? amtOutNum / amtInNum : 0;
 
+  const recoveredOut = isTwap ? recoveredOutText(quote, decimalsOf(tokOut)) : '';
+
   const eyebrow = isLimit
     ? `Limit order · up to ${quote.maxFills} ${quote.maxFills === 1 ? 'fill' : 'fills'}`
     : isTwap
@@ -307,6 +322,12 @@ export function ReviewModal({
         </div>
       )}
 
+      {isTwap && quote.floorGap >= 0 && quote.chunksToFloor < quote.chunks && (
+        <Callout tone="warn" icon="alert">
+          {ownFloorNote(quote)}
+        </Callout>
+      )}
+
       {error && (
         <Callout tone="bad" icon="alert">
           {error}
@@ -320,6 +341,14 @@ export function ReviewModal({
             1 {tokIn.ticker} = {fmtPrice(rate)} {tokOut.ticker}
           </dd>
         </div>
+        {recoveredOut && (
+          <div>
+            <dt>If the price recovers between chunks</dt>
+            <dd>
+              Up to {recoveredOut} {tokOut.ticker}
+            </dd>
+          </div>
+        )}
         {isLimit && quote.estimatedOutRaw != null && (
           <div>
             <dt>Current market estimate</dt>
@@ -345,7 +374,7 @@ export function ReviewModal({
             <dd>
               1 {tokIn.ticker} = {fmtPrice(quote.floorPrice)} {tokOut.ticker}{' '}
               <small className={quote.floorGap < 0 ? s.warn : ''}>
-                ({fmtPct(Math.abs(quote.floorGap), 1)} {quote.floorGap < 0 ? 'above' : 'below'} the quote)
+                ({fmtPct(Math.abs(quote.floorGap), 1)} {quote.floorGap < 0 ? 'above' : 'below'} a chunk&apos;s quote)
               </small>
             </dd>
           </div>

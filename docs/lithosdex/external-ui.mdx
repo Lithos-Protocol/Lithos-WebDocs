@@ -440,6 +440,7 @@ A direct `Op 0` swap fails and drops from the mempool whenever a Lithos block is
 | **Exact tokens** | `chunksLeft * chunkIn` of `tokenIn` (if non-ERG) + `chunksLeft * lithosExecFeeLit` of `LIT` (merged if selling LIT) | `left` of `tokenIn` (if non-ERG) + `fillsMax * lithosExecFeeLit` of `LIT` (merged if selling LIT) |
 | **ERG output floor** | If `tokenOut == ERG`: `chunkMinOut >= 1_000_000` | If `tokenOut == ERG`: `ceil(minFill * limitOut / limitIn) >= 1_000_000` |
 
+- **TWAP estimates:** `POST /dex/v2/streams/check` returns two totals. `estimatedOutAtOnce` counts the stream's own price impact, so show it as the estimate and compare fills with it. `estimatedTotalOut` is the first chunk's output times `chunks`, which the stream only reaches if the price recovers after every chunk. With `c = estimatedChunkOut`, `T = estimatedOutAtOnce` and `n = chunks`, the first `k` chunks buy about `c * (1 + b) * k / (1 + b * k)`, where `b = (c * n - T) / (n * (T - c))`.
 - **Limit rate invariant:** Each fill `f` (`minFill <= f <= left`, or `f == left` on final fill) enforces exact cross-multiplication `bought * limitIn >= f * limitOut` (zero rounding error).
 - **Cancel (`CTX(0) = 1`):** Signed by `R8`, free, reads only `R8`.
 - **Expire (`CTX(0) = 2`):** `CTX(2): Int = refundOutIdx`, permissionless once `HEIGHT >= R6[8]`. Refund box must have `propBytes == R4`, **`R4 == origin`** (`SELF.R9` if present, else `SELF.id`), `value >= SELF.value`, `tokens == SELF.tokens`.
